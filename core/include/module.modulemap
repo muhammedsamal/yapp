@@ -1,0 +1,4 @@
+module CMycastCore {
+    header "mycast_core.h"
+    export *
+}

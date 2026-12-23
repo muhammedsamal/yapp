@@ -1,0 +1,15 @@
+.build/
+.swiftpm/
+build/
+core/target/
+.DS_Store
+*.xcodeproj
+*.xcworkspace
+*.db
+*.db-wal
+*.db-shm
+*.rayconfig
+*.bin
+*.p12
+*.pem
+.env*
