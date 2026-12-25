@@ -34,10 +34,27 @@ final class LauncherViewModel: ObservableObject {
     @Published var accessibilityTrusted: Bool = WindowManager.isAccessibilityTrusted
     @Published var residentMemoryMB: Double = 0
     @Published var showInMenuBar: Bool = UserDefaults.standard.bool(forKey: "mycast.showInMenuBar")
+    @Published var launchAtLogin: Bool = UserDefaults.standard.object(forKey: "mycast.launchAtLogin") == nil
+        ? true
+        : UserDefaults.standard.bool(forKey: "mycast.launchAtLogin")
+    @Published var glassStyle: LauncherGlassStyle = LauncherGlassStyle(
+        rawValue: UserDefaults.standard.string(forKey: "mycast.glassStyle") ?? ""
+    ) ?? .clear
+    @Published var appearanceMode: LauncherAppearanceMode = LauncherAppearanceMode(
+        rawValue: UserDefaults.standard.string(forKey: "mycast.appearanceMode") ?? ""
+    ) ?? .dark
     @Published var showSystemMonitor: Bool = false
     @Published var showMediaConverter: Bool = false
     @Published var systemMonitorTab: SystemMonitorTab = .overview
     @Published var systemMonitorFilter: String = ""
+    @Published var showActionsMenu: Bool = false
+    @Published var actionFilter: String = "" {
+        didSet { selectedActionIndex = 0 }
+    }
+    @Published var selectedActionIndex: Int = 0
+    @Published var renamingURL: URL? = nil
+    @Published var renameDraft: String = ""
+    @Published var uninstallPreview: UninstallPreview? = nil
 
     let core: CoreBridge
     let windowManager: WindowManager
@@ -47,12 +64,14 @@ final class LauncherViewModel: ObservableObject {
     let screenshotManager: ScreenshotManager
     let systemMonitor = SystemMonitor()
     let mediaConverter = MediaConverter()
+    let calendarManager = CalendarManager()
 
-    weak var previousApp: NSRunningApplication?
+    var previousApp: NSRunningApplication?
     var onRequestDismiss: (() -> Void)?
     var onRequestOpenSettings: ((SettingsSection) -> Void)?
     var onHotkeysChanged: (() -> Void)?
     var onMenuBarVisibilityChanged: ((Bool) -> Void)?
+    var onGlassStyleChanged: ((LauncherGlassStyle, LauncherAppearanceMode) -> Void)?
 
     private let iconCache = NSCache<NSString, NSImage>()
     private let previewCache = NSCache<NSString, NSImage>()
@@ -89,6 +108,7 @@ final class LauncherViewModel: ObservableObject {
     func onPanelShown(previousApp: NSRunningApplication?) {
         self.previousApp = previousApp
         systemMonitor.start()
+        calendarManager.startLiveTick()
         let runningPaths = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && !$0.isTerminated }
             .compactMap { $0.bundleURL?.path }
@@ -184,9 +204,17 @@ final class LauncherViewModel: ObservableObject {
     }
 
     func resetOnDismiss() {
+        previousApp = nil
         systemMonitor.stop()
+        calendarManager.stopLiveTick()
         showSystemMonitor = false
         showMediaConverter = false
+        showActionsMenu = false
+        actionFilter = ""
+        selectedActionIndex = 0
+        renamingURL = nil
+        renameDraft = ""
+        uninstallPreview = nil
         folderStack.removeAll()
         browsingFolderPath = nil
         browsingAllChildren = []
@@ -569,6 +597,24 @@ final class LauncherViewModel: ObservableObject {
         onMenuBarVisibilityChanged?(visible)
     }
 
+    func setLaunchAtLogin(_ enabled: Bool) {
+        launchAtLogin = enabled
+        UserDefaults.standard.set(enabled, forKey: "mycast.launchAtLogin")
+        LoginItemManager.setEnabled(enabled)
+    }
+
+    func setGlassStyle(_ style: LauncherGlassStyle) {
+        glassStyle = style
+        UserDefaults.standard.set(style.rawValue, forKey: "mycast.glassStyle")
+        onGlassStyleChanged?(glassStyle, appearanceMode)
+    }
+
+    func setAppearanceMode(_ mode: LauncherAppearanceMode) {
+        appearanceMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "mycast.appearanceMode")
+        onGlassStyleChanged?(glassStyle, appearanceMode)
+    }
+
     func saveCommandBinding(targetId: String, label: String, alias: String, hotkey: String) {
         core.upsertCommandBinding(targetId: targetId, label: label, alias: alias, hotkey: hotkey)
         refreshMeta()
@@ -624,6 +670,313 @@ final class LauncherViewModel: ObservableObject {
         refreshMeta()
         startStatsPollingIfIndexing()
         showToast("Re-indexing apps & files in Rust…")
+    }
+
+    // MARK: - Contextual ⌘K Actions Menu
+
+    var actionsTargetTitle: String {
+        if let child = selectedBrowsingItem {
+            return child.name
+        }
+        if let item = selectedItem {
+            return item.title
+        }
+        return "Mycast"
+    }
+
+    var contextActions: [ContextAction] {
+        if let child = selectedBrowsingItem {
+            return ContextActionsHelper.actions(forBrowsingChild: child)
+        }
+        if let item = selectedItem {
+            return ContextActionsHelper.actions(for: item)
+        }
+        return [
+            ContextAction(id: "settings", title: "Open Settings…", icon: "gearshape", shortcut: "⌘,", kind: .openSettings(.general))
+        ]
+    }
+
+    var filteredContextActions: [ContextAction] {
+        let q = actionFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let all = contextActions
+        guard !q.isEmpty else { return all }
+        return all.filter { $0.title.lowercased().contains(q) }
+    }
+
+    func toggleActionsMenu() {
+        if showActionsMenu {
+            closeActionsMenu()
+        } else {
+            openActionsMenu()
+        }
+    }
+
+    func openActionsMenu() {
+        actionFilter = ""
+        selectedActionIndex = 0
+        renamingURL = nil
+        renameDraft = ""
+        uninstallPreview = nil
+        showActionsMenu = true
+    }
+
+    func closeActionsMenu() {
+        showActionsMenu = false
+        actionFilter = ""
+        selectedActionIndex = 0
+        renamingURL = nil
+        renameDraft = ""
+        uninstallPreview = nil
+    }
+
+    func moveActionSelection(delta: Int) {
+        let count = filteredContextActions.count
+        guard count > 0 else { return }
+        selectedActionIndex = (selectedActionIndex + delta + count) % count
+    }
+
+    func executeSelectedAction() {
+        let list = filteredContextActions
+        guard selectedActionIndex >= 0 && selectedActionIndex < list.count else { return }
+        executeContextAction(list[selectedActionIndex])
+    }
+
+    func executeContextAction(_ action: ContextAction) {
+        switch action.kind {
+        case .openApp(let path):
+            closeActionsMenu()
+            let url = URL(fileURLWithPath: path)
+            if let running = ContextActionsHelper.runningApp(path: path) {
+                running.activate()
+            } else {
+                NSWorkspace.shared.openApplication(at: url, configuration: .init())
+            }
+            onRequestDismiss?()
+
+        case .quitApp(let path):
+            closeActionsMenu()
+            if let running = ContextActionsHelper.runningApp(path: path) {
+                let name = running.localizedName ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+                running.terminate()
+                showToast("Quit \(name)")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                    self?.refreshRunningAppsOnly()
+                }
+            }
+
+        case .forceQuitApp(let path):
+            closeActionsMenu()
+            if let running = ContextActionsHelper.runningApp(path: path) {
+                let name = running.localizedName ?? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+                running.forceTerminate()
+                showToast("Force quit \(name)")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.refreshRunningAppsOnly()
+                }
+            }
+
+        case .hideApp(let path):
+            closeActionsMenu()
+            if let running = ContextActionsHelper.runningApp(path: path) {
+                running.hide()
+                showToast("Hidden \(running.localizedName ?? "App")")
+            }
+
+        case .uninstallApp(let path):
+            let appURL = URL(fileURLWithPath: path)
+            let appName = appURL.deletingPathExtension().lastPathComponent
+            uninstallPreview = UninstallPreview(
+                appURL: appURL,
+                appName: appName,
+                relatedURLs: [],
+                totalSizeText: "Calculating…"
+            )
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let full = ContextActionsHelper.buildUninstallPreview(appPath: path)
+                await MainActor.run { [weak self] in
+                    guard let self, self.uninstallPreview?.appURL == full.appURL else { return }
+                    self.uninstallPreview = full
+                }
+            }
+
+        case .browseFolder(let path):
+            closeActionsMenu()
+            enterFolder(path)
+
+        case .openFile(let path):
+            closeActionsMenu()
+            NSWorkspace.shared.open(URL(fileURLWithPath: path))
+            onRequestDismiss?()
+
+        case .revealInFinder(let path):
+            closeActionsMenu()
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            onRequestDismiss?()
+
+        case .openInGhostty(let dirPath):
+            closeActionsMenu()
+            ContextActionsHelper.openDirectoryInGhostty(dirPath)
+            onRequestDismiss?()
+
+        case .renamePath(let path):
+            let url = URL(fileURLWithPath: path)
+            renamingURL = url
+            renameDraft = url.lastPathComponent
+
+        case .copyFile(let path):
+            closeActionsMenu()
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.writeObjects([URL(fileURLWithPath: path) as NSURL])
+            showToast("Copied file")
+
+        case .copyPath(let path):
+            closeActionsMenu()
+            clipboardMonitor.writeToPasteboard(path, suppressRecord: false)
+            showToast("Copied path")
+
+        case .trashPath(let path):
+            closeActionsMenu()
+            trashItem(atPath: path)
+
+        case .pastePrimary:
+            closeActionsMenu()
+            activatePrimary(revealInFinder: false)
+
+        case .copyPrimary:
+            closeActionsMenu()
+            copySelectedPayload()
+
+        case .togglePinClipboard:
+            closeActionsMenu()
+            togglePinSelectedClipboard()
+
+        case .annotateClipboardImage(let path):
+            closeActionsMenu()
+            onRequestDismiss?()
+            if let img = NSImage(contentsOfFile: path) {
+                screenshotManager.openEditor(with: img)
+            }
+
+        case .deleteClipboard:
+            closeActionsMenu()
+            deleteSelectedClipboard()
+
+        case .openSettings(let section):
+            closeActionsMenu()
+            onRequestOpenSettings?(section)
+        }
+    }
+
+    func commitRename() {
+        guard let oldURL = renamingURL else { return }
+        let newName = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newName.isEmpty, !newName.contains("/") else {
+            showToast("Invalid name")
+            return
+        }
+        let newURL = oldURL.deletingLastPathComponent().appendingPathComponent(newName)
+        if newURL.path == oldURL.path {
+            closeActionsMenu()
+            return
+        }
+        do {
+            try FileManager.default.moveItem(at: oldURL, to: newURL)
+            closeActionsMenu()
+            showToast("Renamed to \(newName)")
+            if let curDir = browsingFolderPath {
+                enterFolder(curDir, preselectChildName: newName, pushCurrent: false)
+            } else {
+                core.startIndexing()
+                performSearch()
+            }
+        } catch {
+            showToast("Rename failed: \(error.localizedDescription)")
+        }
+    }
+
+    func confirmUninstall() {
+        guard let preview = uninstallPreview else { return }
+        let path = preview.appURL.path
+        if let running = ContextActionsHelper.runningApp(path: path) {
+            running.terminate()
+        }
+        let urls = [preview.appURL] + preview.relatedURLs
+        let appName = preview.appName
+        closeActionsMenu()
+
+        NSWorkspace.shared.recycle(urls) { [weak self] _, error in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let error {
+                    self.showToast("Uninstall failed: \(error.localizedDescription)")
+                } else {
+                    self.core.refreshApps()
+                    self.refreshRunningAppsOnly()
+                    self.showToast("Moved \(appName) to Trash")
+                }
+            }
+        }
+    }
+
+    func trashItem(atPath path: String) {
+        let url = URL(fileURLWithPath: path)
+        let name = url.lastPathComponent
+        do {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            showToast("Moved \(name) to Trash")
+            if let curDir = browsingFolderPath {
+                enterFolder(curDir, pushCurrent: false)
+            } else {
+                core.startIndexing()
+                performSearch()
+            }
+        } catch {
+            showToast("Trash failed: \(error.localizedDescription)")
+        }
+    }
+
+    func triggerContextActionByShortcut(_ shortcut: String) -> Bool {
+        guard let match = contextActions.first(where: { $0.shortcut == shortcut }) else {
+            return false
+        }
+        executeContextAction(match)
+        return true
+    }
+
+    func openSelectedInGhostty() {
+        if let child = selectedBrowsingItem {
+            let dir = child.isDirectory ? child.url.path : child.url.deletingLastPathComponent().path
+            ContextActionsHelper.openDirectoryInGhostty(dir)
+            onRequestDismiss?()
+            return
+        }
+        if let item = selectedItem, item.kind == "file" {
+            let dir = item.isFolder ? item.payload : URL(fileURLWithPath: item.payload).deletingLastPathComponent().path
+            ContextActionsHelper.openDirectoryInGhostty(dir)
+            onRequestDismiss?()
+        }
+    }
+
+    func startRenameSelected() {
+        let targetPath: String? = {
+            if let child = selectedBrowsingItem { return child.url.path }
+            if let item = selectedItem, item.kind == "file" { return item.payload }
+            return nil
+        }()
+        guard let path = targetPath else { return }
+        openActionsMenu()
+        let url = URL(fileURLWithPath: path)
+        renamingURL = url
+        renameDraft = url.lastPathComponent
+    }
+
+    private func refreshRunningAppsOnly() {
+        let runningPaths = NSWorkspace.shared.runningApplications
+            .filter { $0.activationPolicy == .regular && !$0.isTerminated }
+            .compactMap { $0.bundleURL?.path }
+        core.setRunningApps(runningPaths)
+        performSearch()
     }
 
     func showToast(_ msg: String) {

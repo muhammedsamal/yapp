@@ -54,26 +54,75 @@ struct NumberFlowText: View {
     }
 }
 
-/// Shared traffic-light color helper for usage percentages (green < 60%, yellow 60-84%, red >= 85%).
+/// Adaptive Liquid Glass tokens that stay crisp and unmistakable in BOTH Light Mode and Dark Mode,
+/// even over bright white or pitch-black windows behind the panel.
+enum GlassPalette {
+    private static func dynamic(dark: NSColor, light: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return isDark ? dark : light
+        })
+    }
+
+    static let selectionFill = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.18),
+        light: NSColor.black.withAlphaComponent(0.12)
+    )
+    static let clearScrim = dynamic(
+        dark: NSColor.black.withAlphaComponent(0.28),
+        light: NSColor.white.withAlphaComponent(0.32)
+    )
+    static let hoverFill = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.065),
+        light: NSColor.black.withAlphaComponent(0.05)
+    )
+    static let divider = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.10),
+        light: NSColor.black.withAlphaComponent(0.10)
+    )
+    static let zebraFill = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.05),
+        light: NSColor.black.withAlphaComponent(0.045)
+    )
+    static let cardFill = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.07),
+        light: NSColor.black.withAlphaComponent(0.055)
+    )
+    static let cardBorder = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.14),
+        light: NSColor.black.withAlphaComponent(0.12)
+    )
+    static let runningDot = dynamic(
+        dark: NSColor.white.withAlphaComponent(0.55),
+        light: NSColor.black.withAlphaComponent(0.45)
+    )
+}
+
+/// Shared traffic-light color helper for usage percentages (green < 60%, yellow 60-84%, red >= 85%),
+/// tuned for high contrast in BOTH Dark Mode and Light Mode.
 enum UsageColor {
+    private static func dynamic(dark: (CGFloat, CGFloat, CGFloat), light: (CGFloat, CGFloat, CGFloat)) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let c = isDark ? dark : light
+            return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1.0)
+        })
+    }
+
+    static let green = dynamic(dark: (0.30, 0.86, 0.50), light: (0.05, 0.52, 0.24))
+    static let amber = dynamic(dark: (0.99, 0.78, 0.24), light: (0.74, 0.42, 0.00))
+    static let red = dynamic(dark: (0.99, 0.36, 0.36), light: (0.78, 0.12, 0.14))
+
     static func forUsage(_ pct: Int) -> Color {
-        if pct >= 85 {
-            return Color(red: 0.98, green: 0.36, blue: 0.36)
-        } else if pct >= 60 {
-            return Color(red: 0.98, green: 0.78, blue: 0.25)
-        } else {
-            return Color(red: 0.32, green: 0.84, blue: 0.50)
-        }
+        if pct >= 85 { return red }
+        if pct >= 60 { return amber }
+        return green
     }
 
     static func forBattery(_ pct: Int) -> Color {
-        if pct < 20 {
-            return Color(red: 0.98, green: 0.36, blue: 0.36)
-        } else if pct < 50 {
-            return Color(red: 0.98, green: 0.78, blue: 0.25)
-        } else {
-            return Color(red: 0.32, green: 0.84, blue: 0.50)
-        }
+        if pct < 20 { return red }
+        if pct < 50 { return amber }
+        return green
     }
 }
 
@@ -149,7 +198,7 @@ struct SystemMonitorView: View {
                 .frame(width: 268)
 
                 Rectangle()
-                    .fill(Color.white.opacity(0.08))
+                    .fill(GlassPalette.divider)
                     .frame(width: 0.75)
                     .padding(.vertical, 8)
 
@@ -184,7 +233,7 @@ struct SystemMonitorView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8.5)
                                 .background(
-                                    idx % 2 == 0 ? Color.white.opacity(0.045) : Color.clear,
+                                    idx % 2 == 0 ? GlassPalette.zebraFill : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 )
                             }
@@ -319,7 +368,7 @@ struct SystemMonitorView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(
-            index % 2 == 0 ? Color.white.opacity(0.045) : Color.clear,
+            index % 2 == 0 ? GlassPalette.zebraFill : Color.clear,
             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
         )
     }
@@ -342,7 +391,7 @@ struct SystemMonitorView: View {
         case .memory: return UsageColor.forUsage(monitor.ramPercent)
         case .disk: return UsageColor.forUsage(monitor.diskPercent)
         case .power: return UsageColor.forBattery(monitor.batteryPercent)
-        case .network: return Color.white.opacity(0.65)
+        case .network: return Color.primary.opacity(0.80)
         }
     }
 
@@ -448,11 +497,11 @@ private struct MonitorSidebarRow: View {
             HStack(spacing: 10) {
                 Image(systemName: tab.icon)
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(isSelected ? .white : .secondary)
+                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
                     .frame(width: 20)
 
                 Text(title)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(.primary.opacity(0.95))
                     .lineLimit(1)
 
@@ -465,17 +514,24 @@ private struct MonitorSidebarRow: View {
                         .foregroundStyle(col)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(col.opacity(0.16), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(col.opacity(0.15), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .animation(.easeInOut(duration: 0.25), value: col)
                 }
             }
             .padding(.horizontal, 10)
             .frame(height: 38)
             .background(
-                isSelected
-                    ? Color.white.opacity(0.105)
-                    : (hovered ? Color.white.opacity(0.05) : Color.clear),
-                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                Group {
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(GlassPalette.selectionFill)
+                    } else if hovered {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(GlassPalette.hoverFill)
+                    } else {
+                        Color.clear
+                    }
+                }
             )
         }
         .buttonStyle(.plain)

@@ -84,7 +84,7 @@ fn fuzzy_match_ascii(query: &[u8], target: &[u8]) -> Option<MatchResult> {
     let mut qi = 0usize;
     let mut first_pos = 0usize;
     for (ti, &tb) in target.iter().enumerate() {
-        if tb.to_ascii_lowercase() == query[qi].to_ascii_lowercase() {
+        if tb.eq_ignore_ascii_case(&query[qi]) {
             if qi == 0 {
                 first_pos = ti;
             }
@@ -170,8 +170,8 @@ fn dp_match_ascii(query: &[u8], target: &[u8], start_at: usize) -> MatchResult {
         }
     }
 
-    for qi in 1..qlen {
-        let ql = query[qi].to_ascii_lowercase();
+    for (qi, &qb) in query.iter().enumerate().skip(1) {
+        let ql = qb.to_ascii_lowercase();
         let row = qi * tlen;
         let prev_row = (qi - 1) * tlen;
 
@@ -207,7 +207,7 @@ fn dp_match_ascii(query: &[u8], target: &[u8], start_at: usize) -> MatchResult {
                 continue;
             }
 
-            let case_bonus = if t_slice[ti] == query[qi] { 2 } else { 0 };
+            let case_bonus = if t_slice[ti] == qb { 2 } else { 0 };
             let base = 16 + bonuses[ti] + case_bonus;
 
             // Option A: consecutive match from ti - 1

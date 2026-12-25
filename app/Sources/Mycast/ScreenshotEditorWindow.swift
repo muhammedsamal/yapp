@@ -10,16 +10,22 @@ private final class ScreenshotEditorPanel: NSPanel {
 
 /// CleanShot X-grade macOS Tahoe screenshot annotation editor window.
 @MainActor
-final class ScreenshotEditorWindowController {
+final class ScreenshotEditorWindowController: NSObject, NSWindowDelegate {
     private let manager: ScreenshotManager
     private var panel: ScreenshotEditorPanel?
 
     init(manager: ScreenshotManager) {
         self.manager = manager
+        super.init()
     }
 
-    func show(image: NSImage) {
-        panel?.close()
+    func show(image: NSImage, existingFileURL: URL? = nil) {
+        if let existing = panel {
+            existing.delegate = nil
+            existing.contentView = nil
+            existing.close()
+            panel = nil
+        }
 
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main
@@ -50,9 +56,11 @@ final class ScreenshotEditorWindowController {
         win.backgroundColor = NSColor(srgbRed: 0.075, green: 0.075, blue: 0.085, alpha: 1.0)
         win.appearance = NSAppearance(named: .darkAqua)
         win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        win.delegate = self
 
         let editorView = ScreenshotEditorView(
             initialImage: image,
+            existingFileURL: existingFileURL,
             manager: manager,
             onTogglePin: { [weak win] pinned in
                 win?.level = pinned ? .floating : .normal
@@ -72,6 +80,14 @@ final class ScreenshotEditorWindowController {
         win.orderFrontRegardless()
         win.makeKeyAndOrderFront(nil)
     }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closed = notification.object as? ScreenshotEditorPanel, closed === panel else { return }
+        // Immediately drop hosting view & full-res NSImage to prevent RAM retention and trigger onDisappear
+        closed.delegate = nil
+        closed.contentView = nil
+        panel = nil
+    }
 }
 
 struct ScreenshotEditorView: View {
@@ -80,6 +96,7 @@ struct ScreenshotEditorView: View {
     var onClose: () -> Void
 
     @State private var currentImage: NSImage
+    @State private var savedFileURL: URL?
     @State private var selectedTool: AnnotationTool = .arrow
     @State private var selectedColorID: String = "red"
     @State private var strokeWidth: CGFloat = 4.0
@@ -110,11 +127,13 @@ struct ScreenshotEditorView: View {
 
     init(
         initialImage: NSImage,
+        existingFileURL: URL? = nil,
         manager: ScreenshotManager,
         onTogglePin: ((Bool) -> Void)? = nil,
         onClose: @escaping () -> Void
     ) {
         _currentImage = State(initialValue: initialImage)
+        _savedFileURL = State(initialValue: existingFileURL)
         self.manager = manager
         self.onTogglePin = onTogglePin
         self.onClose = onClose
@@ -171,29 +190,53 @@ struct ScreenshotEditorView: View {
         let img = currentImage
         let anns = annotations
         let beauty = beautify
+        let fileURL = savedFileURL
         autoCopyTask = Task {
             try? await Task.sleep(nanoseconds: 140_000_000)
             guard !Task.isCancelled else { return }
-            let marked = ScreenshotManager.renderAnnotatedImage(baseImage: img, annotations: anns)
-            let finalImg = beauty.enabled ? ScreenshotManager.applyBeautify(image: marked, options: beauty) : marked
-            manager.copyImageToClipboard(finalImg, pngData: nil)
+            if let updated = manager.exportAnnotated(
+                baseImage: img,
+                annotations: anns,
+                beautify: beauty,
+                existingFileURL: fileURL,
+                forceSave: false,
+                recordInHistory: false
+            ), savedFileURL == nil {
+                savedFileURL = updated
+            }
         }
     }
 
     private func copyNowAndClose() {
         commitPendingTextIfNeeded()
         autoCopyTask?.cancel()
-        let marked = ScreenshotManager.renderAnnotatedImage(baseImage: currentImage, annotations: annotations)
-        let finalImg = beautify.enabled ? ScreenshotManager.applyBeautify(image: marked, options: beautify) : marked
-        manager.copyImageToClipboard(finalImg, pngData: nil)
-        flashStatus("Copied to Clipboard")
+        let updated = manager.exportAnnotated(
+            baseImage: currentImage,
+            annotations: annotations,
+            beautify: beautify,
+            existingFileURL: savedFileURL,
+            forceSave: false
+        )
+        if let updated {
+            savedFileURL = updated
+            flashStatus("Copied & saved \(updated.lastPathComponent)")
+        } else {
+            flashStatus("Copied to Clipboard")
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { onClose() }
     }
 
     private func saveAndCopy() {
         commitPendingTextIfNeeded()
         autoCopyTask?.cancel()
-        if let saved = manager.exportAnnotated(baseImage: currentImage, annotations: annotations, beautify: beautify, forceSave: true) {
+        if let saved = manager.exportAnnotated(
+            baseImage: currentImage,
+            annotations: annotations,
+            beautify: beautify,
+            existingFileURL: savedFileURL,
+            forceSave: true
+        ) {
+            savedFileURL = saved
             flashStatus("Copied & saved \(saved.lastPathComponent)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onClose() }
         }
@@ -843,6 +886,7 @@ struct ScreenshotEditorView: View {
     private func installKeyMonitor() {
         removeKeyMonitor()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window is ScreenshotEditorPanel else { return event }
             if pendingTextPoint != nil || isTextInputFocused || (event.window?.firstResponder is NSTextView) {
                 if event.keyCode == 53 {
                     pendingTextPoint = nil

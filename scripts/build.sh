@@ -46,6 +46,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>Mycast uses the microphone for offline local Whisper dictation.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Mycast reads your upcoming calendar events to show your next meeting at the top of the launcher.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>Mycast reads your upcoming calendar events to show your next meeting at the top of the launcher.</string>
 </dict>
 </plist>
 EOF

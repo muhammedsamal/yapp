@@ -181,14 +181,21 @@ enum ScreenshotSaveMode: String, CaseIterable, Identifiable {
 /// Native macOS screenshot capture, Vision OCR, Screen Recording, and full-Retina annotation compositor.
 @MainActor
 final class ScreenshotManager: ObservableObject {
+    private static var defaultScreenshotsDir: String {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents", isDirectory: true)
+            .appendingPathComponent("Screenshots", isDirectory: true)
+            .path
+    }
+
     @Published var saveMode: ScreenshotSaveMode = ScreenshotSaveMode(
         rawValue: UserDefaults.standard.string(forKey: "mycast.screenshot.saveMode") ?? ""
-    ) ?? .copyOnly
+    ) ?? .copyAndSave
     @Published var openEditorAfterCapture: Bool = UserDefaults.standard.object(forKey: "mycast.screenshot.openEditor") == nil
         ? true
         : UserDefaults.standard.bool(forKey: "mycast.screenshot.openEditor")
     @Published var saveDirectory: String = UserDefaults.standard.string(forKey: "mycast.screenshot.saveDir")
-        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents").path
+        ?? ScreenshotManager.defaultScreenshotsDir
     @Published var imageFormat: String = UserDefaults.standard.string(forKey: "mycast.screenshot.format") ?? "png"
     @Published var playShutterSound: Bool = UserDefaults.standard.object(forKey: "mycast.screenshot.sound") == nil
         ? false
@@ -208,6 +215,22 @@ final class ScreenshotManager: ObservableObject {
 
     init(clipboardMonitor: ClipboardMonitor) {
         self.clipboardMonitor = clipboardMonitor
+
+        // One-time migration to Copy & Save into ~/Documents/Screenshots by default
+        let migratedKey = "mycast.screenshot.migratedScreenshotsDirV1"
+        if !UserDefaults.standard.bool(forKey: migratedKey) {
+            UserDefaults.standard.set(true, forKey: migratedKey)
+            let oldDefault = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Documents").path
+            if saveDirectory == oldDefault || UserDefaults.standard.string(forKey: "mycast.screenshot.saveDir") == nil {
+                setSaveDirectory(Self.defaultScreenshotsDir)
+            }
+            setSaveMode(.copyAndSave)
+        }
+        try? FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: saveDirectory, isDirectory: true),
+            withIntermediateDirectories: true
+        )
     }
 
     func setSaveMode(_ mode: ScreenshotSaveMode) {
@@ -416,20 +439,23 @@ final class ScreenshotManager: ObservableObject {
                 self.isCapturing = false
                 self.copyImageToClipboard(img, pngData: data)
 
+                var savedURL: URL? = nil
+                if self.saveMode == .copyAndSave {
+                    savedURL = self.saveImageToDisk(img)
+                }
+
                 if self.openEditorAfterCapture {
-                    self.openEditor(with: img)
-                } else if self.saveMode == .copyAndSave {
-                    _ = self.saveImageToDisk(img)
+                    self.openEditor(with: img, existingFileURL: savedURL)
                 }
             }
         }
     }
 
-    func openEditor(with image: NSImage) {
+    func openEditor(with image: NSImage, existingFileURL: URL? = nil) {
         if editorController == nil {
             editorController = ScreenshotEditorWindowController(manager: self)
         }
-        editorController?.show(image: image)
+        editorController?.show(image: image, existingFileURL: existingFileURL)
     }
 
     // MARK: - Crop, Export & Compositing
@@ -456,39 +482,57 @@ final class ScreenshotManager: ObservableObject {
         baseImage: NSImage,
         annotations: [ScreenshotAnnotation],
         beautify: BeautifyOptions = BeautifyOptions(),
-        forceSave: Bool = false
+        existingFileURL: URL? = nil,
+        forceSave: Bool = false,
+        recordInHistory: Bool = true
     ) -> URL? {
         let marked = Self.renderAnnotatedImage(baseImage: baseImage, annotations: annotations)
         let finalImg = beautify.enabled
             ? Self.applyBeautify(image: marked, options: beautify)
             : marked
-        copyImageToClipboard(finalImg, pngData: nil)
-        if forceSave || saveMode == .copyAndSave {
-            return saveImageToDisk(finalImg)
+        copyImageToClipboard(finalImg, pngData: nil, recordInHistory: recordInHistory)
+        if forceSave || saveMode == .copyAndSave || existingFileURL != nil {
+            return saveImageToDisk(finalImg, overwriteURL: existingFileURL)
         }
         return nil
     }
 
-    func copyImageToClipboard(_ image: NSImage, pngData: Data?) {
+    func copyImageToClipboard(_ image: NSImage, pngData: Data?, recordInHistory: Bool = true) {
         let data = pngData ?? Self.encodePNG(image)
         let pb = NSPasteboard.general
         pb.clearContents()
         if let d = data { pb.setData(d, forType: .png) }
         if let tiff = image.tiffRepresentation { pb.setData(tiff, forType: .tiff) }
-        _ = clipboardMonitor
+        if !recordInHistory {
+            clipboardMonitor.markPasteboardSynced()
+        }
     }
 
     @discardableResult
-    func saveImageToDisk(_ image: NSImage) -> URL? {
-        let dirURL = URL(fileURLWithPath: saveDirectory, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd-HHmmss"
+    func saveImageToDisk(_ image: NSImage, overwriteURL: URL? = nil) -> URL? {
         let ext = (imageFormat == "jpg") ? "jpg" : "png"
-        let outURL = dirURL.appendingPathComponent("MyShot-\(df.string(from: Date())).\(ext)")
-
         guard let data = (ext == "jpg") ? Self.encodeJPG(image) : Self.encodePNG(image) else { return nil }
+
+        let outURL: URL
+        if let existing = overwriteURL {
+            try? FileManager.default.createDirectory(at: existing.deletingLastPathComponent(), withIntermediateDirectories: true)
+            outURL = existing
+        } else {
+            let dirURL = URL(fileURLWithPath: saveDirectory, isDirectory: true)
+            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+
+            let df = DateFormatter()
+            df.dateFormat = "yyyy-MM-dd-HHmmss"
+            let base = "MyShot-\(df.string(from: Date()))"
+            var candidate = dirURL.appendingPathComponent("\(base).\(ext)")
+            var idx = 2
+            while FileManager.default.fileExists(atPath: candidate.path) {
+                candidate = dirURL.appendingPathComponent("\(base)-\(idx).\(ext)")
+                idx += 1
+            }
+            outURL = candidate
+        }
+
         do {
             try data.write(to: outURL, options: .atomic)
             return outURL

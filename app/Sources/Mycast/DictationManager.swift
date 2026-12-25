@@ -46,7 +46,7 @@ final class DictationManager: ObservableObject {
     private var recordingStartTime: CFAbsoluteTime = 0
     private var elapsedTimer: Timer?
     private var dismissTask: Task<Void, Never>?
-    private weak var targetAppBeforeDictation: NSRunningApplication?
+    private var targetAppBeforeDictation: NSRunningApplication?
 
     // Cached binary + model paths
     var whisperBinaryPath: String {
@@ -64,13 +64,12 @@ final class DictationManager: ObservableObject {
             return custom
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let defaultPath = "\(home)/Library/Application Support/Mycast/models/ggml-large-v3-turbo.bin"
         let candidates = [
-            "\(home)/Library/Application Support/Mycast/models/ggml-large-v3-turbo.bin",
-            "\(home)/Library/Application Support/superwhisper/ggml-large-v3-turbo.bin",
-            "\(home)/superwhisper/models/ggml-large-v3-turbo.bin"
+            defaultPath,
+            "\(home)/Library/Application Support/Mycast/models/ggml-base.en.bin"
         ]
-        return candidates.first(where: { FileManager.default.fileExists(atPath: $0) })
-            ?? "\(home)/Library/Application Support/superwhisper/ggml-large-v3-turbo.bin"
+        return candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) ?? defaultPath
     }
 
     var isReady: Bool {
@@ -354,6 +353,7 @@ final class DictationManager: ObservableObject {
     func cancelRecording() {
         elapsedTimer?.invalidate()
         elapsedTimer = nil
+        targetAppBeforeDictation = nil
         cleanupAudio(removeFile: true)
         state = .idle
         pillPanel?.hidePill()
@@ -378,6 +378,7 @@ final class DictationManager: ObservableObject {
         let lang = language
         let shouldAutoPaste = autoPaste
         let targetApp = targetAppBeforeDictation
+        targetAppBeforeDictation = nil
 
         Task.detached(priority: .userInitiated) { [weak self] in
             let result = Self.runWhisperCLI(binary: bin, model: model, wavURL: wavURL, language: lang)

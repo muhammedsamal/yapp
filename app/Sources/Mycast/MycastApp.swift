@@ -63,9 +63,13 @@ final class MycastApp: NSObject, NSApplicationDelegate {
         viewModel.onMenuBarVisibilityChanged = { [weak self] visible in
             self?.updateMenuBarVisibility(visible)
         }
+        viewModel.onGlassStyleChanged = { [weak self] style, appearance in
+            self?.panel?.applyGlassStyle(style, appearance: appearance)
+        }
 
         let launcherView = LauncherView(vm: viewModel)
         let launcherPanel = LauncherPanel(rootView: launcherView)
+        launcherPanel.applyGlassStyle(viewModel.glassStyle, appearance: viewModel.appearanceMode)
         launcherPanel.onDismiss = { [weak self] in
             self?.hideLauncher()
         }
@@ -77,16 +81,20 @@ final class MycastApp: NSObject, NSApplicationDelegate {
         hotkeyManager = HotkeyManager()
         registerAllHotkeys()
         updateMenuBarVisibility(viewModel.showInMenuBar)
+        LoginItemManager.setEnabled(viewModel.launchAtLogin)
         installKeyboardMonitor()
 
-        // Show immediately on launch so user sees Mycast right away.
-        showLauncher()
+        // Show immediately on manual launch; stay silent when auto-started at login (--background).
+        if !CommandLine.arguments.contains("--background") {
+            showLauncher()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         clipboardMonitor?.stop()
         snippetExpander?.stop()
         dictationManager?.shutdown()
+        viewModel?.calendarManager.stopLiveTick()
         hotkeyManager?.unregisterAll()
         if let m = localKeyMonitor {
             NSEvent.removeMonitor(m)
@@ -233,7 +241,7 @@ final class MycastApp: NSObject, NSApplicationDelegate {
 
     private func installKeyboardMonitor() {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, let panel = self.panel, panel.isVisible else { return event }
+            guard let self, let panel = self.panel, panel.isVisible, event.window === panel else { return event }
             if self.viewModel.showManager { return event }
 
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -244,6 +252,68 @@ final class MycastApp: NSObject, NSApplicationDelegate {
                     return nil
                 }
                 return event
+            }
+
+            if self.viewModel.showActionsMenu {
+                let ch = event.charactersIgnoringModifiers?.lowercased() ?? ""
+                if mods == .command && ch == "k" {
+                    self.viewModel.closeActionsMenu()
+                    return nil
+                }
+                if self.viewModel.renamingURL != nil {
+                    if event.keyCode == 53 {
+                        self.viewModel.renamingURL = nil
+                        return nil
+                    }
+                    return event
+                }
+                if self.viewModel.uninstallPreview != nil {
+                    if event.keyCode == 53 {
+                        self.viewModel.uninstallPreview = nil
+                        return nil
+                    }
+                    if event.keyCode == 36 || event.keyCode == 76 {
+                        self.viewModel.confirmUninstall()
+                        return nil
+                    }
+                    return nil
+                }
+                // Match displayed shortcut badges inside ⌘K popover
+                if mods == .command {
+                    if event.keyCode == 36 || event.keyCode == 76, self.viewModel.triggerContextActionByShortcut("⌘↩") { return nil }
+                    if ch == "q", self.viewModel.triggerContextActionByShortcut("⌘Q") { return nil }
+                    if ch == "g", self.viewModel.triggerContextActionByShortcut("⌘G") { return nil }
+                    if ch == "r", self.viewModel.triggerContextActionByShortcut("⌘R") { return nil }
+                    if ch == "c", self.viewModel.triggerContextActionByShortcut("⌘C") { return nil }
+                    if ch == "p", self.viewModel.triggerContextActionByShortcut("⌘P") { return nil }
+                    if ch == ",", self.viewModel.triggerContextActionByShortcut("⌘,") { return nil }
+                } else if mods == [.command, .option], ch == "q", self.viewModel.triggerContextActionByShortcut("⌥⌘Q") {
+                    return nil
+                } else if mods == [.command, .shift], ch == "c", self.viewModel.triggerContextActionByShortcut("⇧⌘C") {
+                    return nil
+                } else if mods == .control, ch == "x", self.viewModel.triggerContextActionByShortcut("⌃X") {
+                    return nil
+                }
+                switch event.keyCode {
+                case 125:
+                    self.viewModel.moveActionSelection(delta: 1)
+                    return nil
+                case 126:
+                    self.viewModel.moveActionSelection(delta: -1)
+                    return nil
+                case 36, 76:
+                    self.viewModel.executeSelectedAction()
+                    return nil
+                case 53:
+                    if !self.viewModel.actionFilter.isEmpty {
+                        self.viewModel.actionFilter = ""
+                    } else {
+                        self.viewModel.closeActionsMenu()
+                    }
+                    return nil
+                default:
+                    return event
+                }
             }
 
             if self.viewModel.showSystemMonitor {
@@ -335,7 +405,13 @@ final class MycastApp: NSObject, NSApplicationDelegate {
                     self.viewModel.togglePinSelectedClipboard()
                     return nil
                 case "k":
-                    self.openSettings(section: .shortcuts)
+                    self.viewModel.toggleActionsMenu()
+                    return nil
+                case "g":
+                    self.viewModel.openSelectedInGhostty()
+                    return nil
+                case "r":
+                    self.viewModel.startRenameSelected()
                     return nil
                 case ",":
                     self.openSettings(section: .general)
@@ -415,4 +491,37 @@ final class MycastApp: NSObject, NSApplicationDelegate {
     }
     @objc private func menuReindex() { viewModel.reindexFiles() }
     @objc private func menuQuit() { NSApp.terminate(nil) }
+}
+
+enum LoginItemManager {
+    private static let label = "dev.mycast.app"
+
+    private static var plistURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
+            .appendingPathComponent("\(label).plist")
+    }
+
+    static func setEnabled(_ enabled: Bool) {
+        let fm = FileManager.default
+        if !enabled {
+            try? fm.removeItem(at: plistURL)
+            return
+        }
+        let appPath = Bundle.main.bundlePath
+        guard appPath.hasSuffix(".app") else { return }
+
+        let dir = plistURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let plist: [String: Any] = [
+            "Label": label,
+            "ProgramArguments": ["/usr/bin/open", "-a", appPath, "--args", "--background"],
+            "RunAtLoad": true,
+            "ProcessType": "Interactive"
+        ]
+        if let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0) {
+            try? data.write(to: plistURL, options: .atomic)
+        }
+    }
 }

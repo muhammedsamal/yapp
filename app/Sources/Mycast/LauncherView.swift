@@ -4,7 +4,6 @@ import SwiftUI
 struct LauncherView: View {
     @ObservedObject var vm: LauncherViewModel
     @FocusState private var isSearchFocused: Bool
-    @State private var showActionsPopover = false
 
     private var suggestionSplitIndex: Int {
         guard vm.query.isEmpty, vm.mode == .all, vm.items.count > 5 else { return 0 }
@@ -33,6 +32,10 @@ struct LauncherView: View {
                         calculatorCard(calc)
                             .padding(.horizontal, 14)
                             .padding(.bottom, 6)
+                    } else if vm.query.isEmpty && vm.mode == .all && vm.browsingFolderPath == nil {
+                        UpcomingEventBanner(calendar: vm.calendarManager) {
+                            vm.onRequestDismiss?()
+                        }
                     }
 
                     if vm.browsingFolderPath != nil {
@@ -46,17 +49,38 @@ struct LauncherView: View {
                     }
                 }
 
-                HStack {
-                    Spacer()
+                ZStack {
                     SystemStatsCapsule(monitor: vm.systemMonitor) {
                         vm.openSystemMonitor(tab: .overview)
+                    }
+                    HStack {
+                        Spacer()
+                        ActionsHotButton(isOpen: vm.showActionsMenu) {
+                            vm.toggleActionsMenu()
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 10)
             }
+
+            if vm.showActionsMenu {
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .onTapGesture { vm.closeActionsMenu() }
+
+                HStack {
+                    Spacer()
+                    ActionsPopoverCard(vm: vm)
+                }
+                .padding(.trailing, 12)
+                .padding(.bottom, 46)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+            }
         }
         .frame(width: 750, height: 474)
+        .background(vm.glassStyle == .clear ? GlassPalette.clearScrim : Color.clear)
+        .animation(.spring(response: 0.18, dampingFraction: 0.88), value: vm.showActionsMenu)
         .overlay(alignment: .bottom) {
             if let toast = vm.toastMessage {
                 toastPill(toast)
@@ -67,6 +91,11 @@ struct LauncherView: View {
         .animation(.spring(response: 0.22, dampingFraction: 0.86), value: vm.toastMessage)
         .onAppear {
             isSearchFocused = true
+        }
+        .onChange(of: vm.showActionsMenu) { _, isOpen in
+            if !isOpen {
+                DispatchQueue.main.async { isSearchFocused = true }
+            }
         }
     }
 
@@ -190,10 +219,10 @@ struct LauncherView: View {
         .padding(.vertical, 12)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.07))
+                .fill(GlassPalette.cardFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(Color.white.opacity(0.1), lineWidth: 0.6)
+                        .stroke(GlassPalette.cardBorder, lineWidth: 0.6)
                 )
         )
     }
@@ -203,7 +232,7 @@ struct LauncherView: View {
             resultsList
                 .frame(width: 335)
             Rectangle()
-                .fill(Color.white.opacity(0.08))
+                .fill(GlassPalette.divider)
                 .frame(width: 0.75)
                 .padding(.top, 4)
                 .padding(.bottom, 12)
@@ -264,7 +293,7 @@ struct LauncherView: View {
             .frame(width: 335)
 
             Rectangle()
-                .fill(Color.white.opacity(0.08))
+                .fill(GlassPalette.divider)
                 .frame(width: 0.75)
                 .padding(.top, 4)
                 .padding(.bottom, 12)
@@ -458,7 +487,7 @@ struct LauncherView: View {
             resultsList
                 .frame(width: 315)
             Rectangle()
-                .fill(Color.white.opacity(0.08))
+                .fill(GlassPalette.divider)
                 .frame(width: 0.75)
                 .padding(.top, 4)
                 .padding(.bottom, 12)
@@ -506,7 +535,7 @@ struct LauncherView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(Color.white.opacity(0.12), lineWidth: 0.75)
+                                        .stroke(GlassPalette.cardBorder, lineWidth: 0.75)
                                 )
                                 .frame(maxWidth: .infinity, maxHeight: 310)
                             Spacer(minLength: 44)
@@ -652,135 +681,6 @@ struct LauncherView: View {
         }
     }
 
-    private var floatingFooterOverlay: some View {
-        HStack {
-            footerCircleButton
-            Spacer()
-            footerActionCapsule
-        }
-    }
-
-    @ViewBuilder
-    private var footerCircleButton: some View {
-        let btn = Button {
-            vm.onRequestOpenSettings?(.general)
-        } label: {
-            Image(systemName: "equal")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary.opacity(0.8))
-                .frame(width: 34, height: 34)
-        }
-        .buttonStyle(.plain)
-        .help("Settings & Hotkeys (⌘,)")
-
-        if #available(macOS 26.0, *) {
-            btn.glassEffect(.regular.interactive(), in: .circle)
-        } else {
-            btn
-                .background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 0.6))
-        }
-    }
-
-    @ViewBuilder
-    private var footerActionCapsule: some View {
-        let capsule = HStack(spacing: 12) {
-            Button {
-                vm.activatePrimary(revealInFinder: false)
-            } label: {
-                HStack(spacing: 7) {
-                    Text(primaryActionLabel)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(.primary.opacity(0.95))
-                    Keycap("↵")
-                }
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                showActionsPopover.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Text("Actions")
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(.secondary.opacity(0.85))
-                    Keycap("⌘")
-                    Keycap("K")
-                }
-            }
-            .buttonStyle(.plain)
-            .popover(isPresented: $showActionsPopover, arrowEdge: .top) {
-                actionsMenu
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-
-        if #available(macOS 26.0, *) {
-            capsule.glassEffect(.regular.interactive(), in: .capsule)
-        } else {
-            capsule
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.6))
-        }
-    }
-
-    private var actionsMenu: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ActionMenuRow(title: primaryActionLabel, shortcut: "↩") {
-                showActionsPopover = false
-                vm.activatePrimary(revealInFinder: false)
-            }
-            ActionMenuRow(title: "Reveal in Finder", shortcut: "⌘↩") {
-                showActionsPopover = false
-                vm.activatePrimary(revealInFinder: true)
-            }
-            ActionMenuRow(title: "Copy", shortcut: "⌘C") {
-                showActionsPopover = false
-                vm.copySelectedPayload()
-            }
-            Divider().opacity(0.25)
-            ActionMenuRow(title: "Clipboard History", shortcut: "⌥Space") {
-                showActionsPopover = false
-                vm.mode = .clipboard
-            }
-            ActionMenuRow(title: "Window Management", shortcut: "w ") {
-                showActionsPopover = false
-                vm.mode = .windows
-            }
-            ActionMenuRow(title: "Settings & Hotkeys…", shortcut: "⌘,") {
-                showActionsPopover = false
-                vm.onRequestOpenSettings?(.general)
-            }
-            ActionMenuRow(title: "Import Raycast .rayconfig…", shortcut: "") {
-                showActionsPopover = false
-                vm.importRayconfigInteractive()
-            }
-            Divider().opacity(0.25)
-            ActionMenuRow(title: "Quit Mycast", shortcut: "⌘Q") {
-                NSApp.terminate(nil)
-            }
-        }
-        .padding(8)
-        .frame(width: 230)
-    }
-
-    private var primaryActionLabel: String {
-        if vm.calc != nil && (vm.items.isEmpty || (vm.items.first?.score ?? 0) < 200) {
-            return "Copy Result"
-        }
-        guard let item = vm.selectedItem else { return "Open" }
-        switch item.kind {
-        case "app": return "Open Application"
-        case "file": return "Open File"
-        case "quicklink": return "Open Link"
-        case "clipboard": return "Paste"
-        case "snippet": return "Paste Snippet"
-        case "window": return "Run Command"
-        default: return "Open"
-        }
-    }
-
     @ViewBuilder
     private func toastPill(_ text: String) -> some View {
         let label = Text(text)
@@ -863,45 +763,371 @@ private struct SystemStatsCapsule: View {
     }
 }
 
-private struct Keycap: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.secondary.opacity(0.95))
-            .frame(minWidth: 20, minHeight: 20)
-            .padding(.horizontal, 3)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .stroke(Color.white.opacity(0.14), lineWidth: 0.6)
-            )
-    }
-}
-
-private struct ActionMenuRow: View {
-    let title: String
-    let shortcut: String
-    let action: () -> Void
+private struct UpcomingEventBanner: View {
+    @ObservedObject var calendar: CalendarManager
+    var onDismiss: () -> Void
     @State private var hovered = false
 
     var body: some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 12.5))
+        if calendar.enabled, let event = calendar.nextEvent {
+            let now = calendar.now
+            let ongoing = event.isOngoing(at: now)
+            let soon = event.isStartingSoon(at: now)
+
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(event.color)
+                    .frame(width: 3, height: 18)
+
+                HStack(spacing: 7) {
+                    Text(event.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.95))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    Text(event.calendarTitle)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary.opacity(0.65))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    if ongoing || soon {
+                        Circle()
+                            .fill(ongoing ? UsageColor.green : UsageColor.amber)
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(event.statusText(at: now))
+                        .font(.system(size: 11.5, weight: ongoing || soon ? .semibold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(
+                            ongoing ? UsageColor.green : (soon ? UsageColor.amber : .secondary.opacity(0.85))
+                        )
+                        .lineLimit(1)
+                }
+
+                if event.meetingURL != nil {
+                    Button {
+                        calendar.openEvent(event, preferMeetingLink: true)
+                        onDismiss()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "video.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(event.meetingServiceLabel)
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(0.88), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 36)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(hovered ? GlassPalette.selectionFill : GlassPalette.cardFill)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(GlassPalette.cardBorder, lineWidth: 0.6)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .onHover { hovered = $0 }
+            .onTapGesture {
+                calendar.openEvent(event, preferMeetingLink: false)
+                onDismiss()
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+        }
+    }
+}
+
+private struct ActionsHotButton: View {
+    let isOpen: Bool
+    var onTap: () -> Void
+
+    var body: some View {
+        let content = Button(action: onTap) {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Color.primary.opacity(isOpen ? 1.0 : 0.82))
+                .frame(width: 28, height: 28)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Actions (⌘K)")
+
+        if #available(macOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: .circle)
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().stroke(GlassPalette.cardBorder, lineWidth: 0.6))
+        }
+    }
+}
+
+private struct ActionsPopoverCard: View {
+    @ObservedObject var vm: LauncherViewModel
+    @FocusState private var isFilterFocused: Bool
+    @FocusState private var isRenameFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Target header
+            HStack(spacing: 7) {
+                Text(vm.actionsTargetTitle)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.secondary.opacity(0.9))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer()
-                if !shortcut.isEmpty {
-                    Text(shortcut)
-                        .font(.system(size: 11, design: .monospaced))
+                Text("Esc")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 9)
+            .padding(.bottom, 7)
+
+            Rectangle()
+                .fill(GlassPalette.divider)
+                .frame(height: 0.75)
+
+            if vm.renamingURL != nil {
+                renameBody
+            } else if let preview = vm.uninstallPreview {
+                uninstallBody(preview)
+            } else {
+                actionsListBody
+            }
+        }
+        .frame(width: 276)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(.ultraThickMaterial)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(GlassPalette.cardBorder, lineWidth: 0.8)
+        )
+        .shadow(color: .black.opacity(0.42), radius: 20, y: 10)
+        .onAppear {
+            if vm.renamingURL != nil {
+                isRenameFocused = true
+            } else {
+                isFilterFocused = true
+            }
+        }
+        .onChange(of: vm.renamingURL) { _, url in
+            if url != nil {
+                DispatchQueue.main.async { isRenameFocused = true }
+            }
+        }
+    }
+
+    private var actionsListBody: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 2) {
+                        let list = vm.filteredContextActions
+                        if list.isEmpty {
+                            Text("No matching actions")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 18)
+                        } else {
+                            ForEach(Array(list.enumerated()), id: \.element.id) { idx, act in
+                                ActionPopoverRow(
+                                    action: act,
+                                    isSelected: idx == vm.selectedActionIndex
+                                ) {
+                                    vm.executeContextAction(act)
+                                }
+                                .id(act.id)
+                            }
+                        }
+                    }
+                    .padding(6)
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxHeight: 240)
+                .onChange(of: vm.selectedActionIndex) { _, newIdx in
+                    let list = vm.filteredContextActions
+                    if newIdx >= 0 && newIdx < list.count {
+                        proxy.scrollTo(list[newIdx].id, anchor: .center)
+                    }
+                }
+            }
+
+            Rectangle()
+                .fill(GlassPalette.divider)
+                .frame(height: 0.75)
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary.opacity(0.75))
+                TextField("Search actions…", text: $vm.actionFilter)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .focused($isFilterFocused)
+                    .onSubmit {
+                        vm.executeSelectedAction()
+                    }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+        }
+    }
+
+    private var renameBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Rename")
+                .font(.system(size: 12.5, weight: .semibold))
+            TextField("New name", text: $vm.renameDraft)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12.5))
+                .focused($isRenameFocused)
+                .onSubmit { vm.commitRename() }
+
+            HStack {
+                Button("Cancel") {
+                    vm.renamingURL = nil
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(GlassPalette.cardFill, in: RoundedRectangle(cornerRadius: 6))
+
+                Spacer()
+
+                Button("Rename ↩") {
+                    vm.commitRename()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .padding(12)
+    }
+
+    private func uninstallBody(_ preview: UninstallPreview) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(nsImage: vm.icon(forPath: preview.appURL.path))
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Uninstall \(preview.appName)?")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("\(preview.totalSizeText) · \(preview.relatedURLs.count + 1) items → Trash")
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
             }
+
+            if !preview.relatedURLs.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(preview.relatedURLs.prefix(4), id: \.path) { url in
+                        Text("• \(url.path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary.opacity(0.8))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    if preview.relatedURLs.count > 4 {
+                        Text("+ \(preview.relatedURLs.count - 4) more support items")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+            }
+
+            HStack {
+                Button("Cancel") {
+                    vm.uninstallPreview = nil
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(GlassPalette.cardFill, in: RoundedRectangle(cornerRadius: 6))
+
+                Spacer()
+
+                Button("Move to Trash ↩") {
+                    vm.confirmUninstall()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(Color.red.opacity(0.88), in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .padding(12)
+    }
+}
+
+private struct ActionPopoverRow: View {
+    let action: ContextAction
+    let isSelected: Bool
+    let onTap: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 8) {
+                Image(systemName: action.icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(action.isDestructive ? Color.red.opacity(0.92) : (isSelected ? Color.primary : Color.secondary))
+                    .frame(width: 16)
+
+                Text(action.title)
+                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(action.isDestructive ? Color.red.opacity(0.92) : Color.primary.opacity(0.95))
+                    .lineLimit(1)
+
+                Spacer(minLength: 6)
+
+                if !action.shortcut.isEmpty {
+                    Text(action.shortcut)
+                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary.opacity(0.8))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(GlassPalette.cardFill, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                }
+            }
             .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(hovered ? Color.white.opacity(0.1) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .frame(height: 30)
+            .background(
+                isSelected ? GlassPalette.selectionFill : (hovered ? GlassPalette.hoverFill : Color.clear),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
@@ -943,10 +1169,17 @@ private struct FolderChildRowView: View {
         .padding(.horizontal, 10)
         .frame(height: 34)
         .background(
-            isSelected
-                ? Color.white.opacity(0.135)
-                : (hovered ? Color.white.opacity(0.055) : Color.clear),
-            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            Group {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(GlassPalette.selectionFill)
+                } else if hovered {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(GlassPalette.hoverFill)
+                } else {
+                    Color.clear
+                }
+            }
         )
         .onHover { hovered = $0 }
     }
@@ -976,7 +1209,7 @@ private struct ResultRowView: View {
                 .overlay(alignment: .bottom) {
                     if item.kind == "app" && item.meta == "running" {
                         Circle()
-                            .fill(Color.white.opacity(0.5))
+                            .fill(GlassPalette.runningDot)
                             .frame(width: 3, height: 3)
                             .offset(y: 5.5)
                     }
@@ -1014,14 +1247,10 @@ private struct ResultRowView: View {
     private var rowBackground: some View {
         if isSelected {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.135))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.white.opacity(0.10), lineWidth: 0.5)
-                )
+                .fill(GlassPalette.selectionFill)
         } else if isHovered {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.white.opacity(0.055))
+                .fill(GlassPalette.hoverFill)
         } else {
             Color.clear
         }

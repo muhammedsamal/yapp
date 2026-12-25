@@ -82,10 +82,9 @@ fn try_unit_conversion(s: &str) -> Option<CalcResult> {
     let lower = s.to_ascii_lowercase();
     let (lhs, to_unit) = if let Some(i) = lower.rfind(" to ") {
         (s[..i].trim(), lower[i + 4..].trim())
-    } else if let Some(i) = lower.rfind(" in ") {
-        (s[..i].trim(), lower[i + 4..].trim())
     } else {
-        return None;
+        let i = lower.rfind(" in ")?;
+        (s[..i].trim(), lower[i + 4..].trim())
     };
 
     if lhs.is_empty() || to_unit.is_empty() {

@@ -101,42 +101,15 @@ fn scan_apps_in_dir(dir: &Path, depth: usize, seen: &mut HashSet<String>, out: &
     }
 }
 
-/// Parallel directory walker indexing common user folders + top-level macOS folders in milliseconds.
+/// Parallel directory walker dynamically indexing all visible folders & files in `$HOME`
+/// (plus iCloud Drive and `/Applications`) so custom folders in `~` are always found.
 pub fn scan_user_files() -> Vec<FileEntry> {
     let Ok(home) = std::env::var("HOME") else {
         return Vec::new();
     };
     let home_path = PathBuf::from(&home);
 
-    let candidate_roots = [
-        "Desktop",
-        "Documents",
-        "Downloads",
-        "Projects",
-        "Developer",
-        "Code",
-        "workspace",
-        "Notes",
-        "Pictures",
-        "Movies",
-        "Music",
-        "Library/Mobile Documents/com~apple~CloudDocs",
-    ];
-
-    // Deduplicate case-insensitively on macOS APFS via canonicalize().
-    let mut seen_roots = HashSet::new();
-    let mut roots: Vec<PathBuf> = Vec::new();
-    for sub in candidate_roots {
-        let p = home_path.join(sub);
-        if p.is_dir() {
-            let canon = fs::canonicalize(&p).unwrap_or(p);
-            if seen_roots.insert(canon.clone()) {
-                roots.push(canon);
-            }
-        }
-    }
-
-    // Seed top-level key macOS directories so searching "Applications", "Downloads", "Desktop", etc. matches immediately.
+    // Seed top-level key macOS directories so searching "Applications", "Home", etc. matches immediately.
     let mut all = Vec::with_capacity(16_384);
     let top_folders: &[(&str, &str, &str)] = &[
         ("Applications", "/Applications", "/"),
@@ -153,6 +126,56 @@ pub fn scan_user_files() -> Vec<FileEntry> {
             });
         }
     }
+
+    // Dynamically discover all non-hidden directories & files directly inside `$HOME`
+    // (skipping `Library` and `.app` bundles), deduplicating case-insensitively on APFS.
+    let mut seen_roots = HashSet::new();
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let home_skip: &[&str] = &["Library", "Applications", "Public"];
+
+    if let Ok(entries) = fs::read_dir(&home_path) {
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if fname.starts_with('.') || home_skip.contains(&fname) {
+                continue;
+            }
+            if ft.is_dir() {
+                if SKIP_DIRS.contains(&fname) || fname.ends_with(".app") {
+                    continue;
+                }
+                let canon = fs::canonicalize(&path).unwrap_or(path);
+                if seen_roots.insert(canon.clone()) {
+                    roots.push(canon);
+                }
+            } else {
+                let path_str = path.to_string_lossy().into_owned();
+                all.push(FileEntry {
+                    name_lower: fname.to_ascii_lowercase().into_bytes(),
+                    name: fname.to_string(),
+                    path: path_str,
+                    dir_display: "~".to_string(),
+                    is_dir: false,
+                });
+            }
+        }
+    }
+
+    // Also include iCloud Drive explicitly (lives under ~/Library/Mobile Documents).
+    let icloud = home_path.join("Library/Mobile Documents/com~apple~CloudDocs");
+    if icloud.is_dir() {
+        let canon = fs::canonicalize(&icloud).unwrap_or(icloud);
+        if seen_roots.insert(canon.clone()) {
+            roots.push(canon);
+        }
+    }
+
     for r in &roots {
         if let Some(fname) = r.file_name().and_then(|n| n.to_str()) {
             let display_name = if fname == "com~apple~CloudDocs" { "iCloud Drive" } else { fname };

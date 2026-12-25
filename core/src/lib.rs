@@ -1,4 +1,5 @@
 //! Mycast Core: ultra-fast Rust search, indexing, calculator, snippets, quicklinks & SQLite storage.
+#![allow(clippy::missing_safety_doc)]
 
 pub mod calc;
 pub mod indexer;
@@ -442,7 +443,7 @@ impl MycastEngine {
                 });
             }
         }
-        hits.sort_by(|a, b| b.score.cmp(&a.score));
+        hits.sort_by_key(|a| std::cmp::Reverse(a.score));
         hits.truncate(cap);
         out.extend(hits);
     }
@@ -1139,35 +1140,35 @@ pub extern "C" fn mycast_engine_new(db_path: *const c_char) -> *mut MycastEngine
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_engine_free(engine: *mut MycastEngine) {
+pub unsafe extern "C" fn mycast_engine_free(engine: *mut MycastEngine) {
     if !engine.is_null() {
         unsafe { drop(Box::from_raw(engine)); }
     }
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_free_string(ptr: *mut c_char) {
+pub unsafe extern "C" fn mycast_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         unsafe { drop(CString::from_raw(ptr)); }
     }
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_start_indexing(engine: *mut MycastEngine) {
+pub unsafe extern "C" fn mycast_start_indexing(engine: *mut MycastEngine) {
     if let Some(eng) = unsafe { engine.as_ref() } {
         eng.start_indexing();
     }
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_refresh_apps(engine: *mut MycastEngine) {
+pub unsafe extern "C" fn mycast_refresh_apps(engine: *mut MycastEngine) {
     if let Some(eng) = unsafe { engine.as_ref() } {
         eng.refresh_apps();
     }
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_set_running_apps(
+pub unsafe extern "C" fn mycast_set_running_apps(
     engine: *const MycastEngine,
     paths_newline_sep: *const c_char,
 ) {
@@ -1177,7 +1178,7 @@ pub extern "C" fn mycast_set_running_apps(
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_search(
+pub unsafe extern "C" fn mycast_search(
     engine: *const MycastEngine,
     query: *const c_char,
     mode: u32,
@@ -1190,7 +1191,7 @@ pub extern "C" fn mycast_search(
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_stats(engine: *const MycastEngine) -> *mut c_char {
+pub unsafe extern "C" fn mycast_stats(engine: *const MycastEngine) -> *mut c_char {
     let Some(eng) = (unsafe { engine.as_ref() }) else {
         return string_to_c("{}".to_string());
     };
@@ -1198,14 +1199,14 @@ pub extern "C" fn mycast_stats(engine: *const MycastEngine) -> *mut c_char {
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_record_use(engine: *const MycastEngine, item_key: *const c_char) {
+pub unsafe extern "C" fn mycast_record_use(engine: *const MycastEngine, item_key: *const c_char) {
     if let Some(eng) = unsafe { engine.as_ref() } {
         eng.record_use(c_to_str(item_key));
     }
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_add_clipboard(
+pub unsafe extern "C" fn mycast_add_clipboard(
     engine: *const MycastEngine,
     content: *const c_char,
     source_app: *const c_char,
@@ -1215,25 +1216,25 @@ pub extern "C" fn mycast_add_clipboard(
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_toggle_clipboard_pin(engine: *const MycastEngine, id: i64) -> bool {
+pub unsafe extern "C" fn mycast_toggle_clipboard_pin(engine: *const MycastEngine, id: i64) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.toggle_clipboard_pin(id)
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_delete_clipboard(engine: *const MycastEngine, id: i64) -> bool {
+pub unsafe extern "C" fn mycast_delete_clipboard(engine: *const MycastEngine, id: i64) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.delete_clipboard(id)
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_clear_clipboard(engine: *const MycastEngine, keep_pinned: bool) -> bool {
+pub unsafe extern "C" fn mycast_clear_clipboard(engine: *const MycastEngine, keep_pinned: bool) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.clear_clipboard(keep_pinned)
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_list_snippets(engine: *const MycastEngine) -> *mut c_char {
+pub unsafe extern "C" fn mycast_list_snippets(engine: *const MycastEngine) -> *mut c_char {
     let Some(eng) = (unsafe { engine.as_ref() }) else {
         return string_to_c("[]".to_string());
     };
@@ -1241,7 +1242,7 @@ pub extern "C" fn mycast_list_snippets(engine: *const MycastEngine) -> *mut c_ch
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_upsert_snippet(
+pub unsafe extern "C" fn mycast_upsert_snippet(
     engine: *const MycastEngine,
     id: i64,
     name: *const c_char,
@@ -1253,13 +1254,13 @@ pub extern "C" fn mycast_upsert_snippet(
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_delete_snippet(engine: *const MycastEngine, id: i64) -> bool {
+pub unsafe extern "C" fn mycast_delete_snippet(engine: *const MycastEngine, id: i64) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.delete_snippet(id)
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_match_snippet_suffix(
+pub unsafe extern "C" fn mycast_match_snippet_suffix(
     engine: *const MycastEngine,
     buffer: *const c_char,
     clipboard_text: *const c_char,
@@ -1272,7 +1273,7 @@ pub extern "C" fn mycast_match_snippet_suffix(
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_expand_snippet(
+pub unsafe extern "C" fn mycast_expand_snippet(
     content: *const c_char,
     clipboard_text: *const c_char,
 ) -> *mut c_char {
@@ -1280,7 +1281,7 @@ pub extern "C" fn mycast_expand_snippet(
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_list_quicklinks(engine: *const MycastEngine) -> *mut c_char {
+pub unsafe extern "C" fn mycast_list_quicklinks(engine: *const MycastEngine) -> *mut c_char {
     let Some(eng) = (unsafe { engine.as_ref() }) else {
         return string_to_c("[]".to_string());
     };
@@ -1288,7 +1289,7 @@ pub extern "C" fn mycast_list_quicklinks(engine: *const MycastEngine) -> *mut c_
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_upsert_quicklink(
+pub unsafe extern "C" fn mycast_upsert_quicklink(
     engine: *const MycastEngine,
     id: i64,
     name: *const c_char,
@@ -1300,13 +1301,13 @@ pub extern "C" fn mycast_upsert_quicklink(
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_delete_quicklink(engine: *const MycastEngine, id: i64) -> bool {
+pub unsafe extern "C" fn mycast_delete_quicklink(engine: *const MycastEngine, id: i64) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.delete_quicklink(id)
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_list_command_bindings(engine: *const MycastEngine) -> *mut c_char {
+pub unsafe extern "C" fn mycast_list_command_bindings(engine: *const MycastEngine) -> *mut c_char {
     let Some(eng) = (unsafe { engine.as_ref() }) else {
         return string_to_c("[]".to_string());
     };
@@ -1314,7 +1315,7 @@ pub extern "C" fn mycast_list_command_bindings(engine: *const MycastEngine) -> *
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_upsert_command_binding(
+pub unsafe extern "C" fn mycast_upsert_command_binding(
     engine: *const MycastEngine,
     target_id: *const c_char,
     label: *const c_char,
@@ -1331,7 +1332,7 @@ pub extern "C" fn mycast_upsert_command_binding(
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_delete_command_binding(
+pub unsafe extern "C" fn mycast_delete_command_binding(
     engine: *const MycastEngine,
     target_id: *const c_char,
 ) -> bool {

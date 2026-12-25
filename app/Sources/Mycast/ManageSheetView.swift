@@ -9,6 +9,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case about = "About"
     // Modules
     case applications = "Applications"
+    case calendar = "Calendar"
     case calculator = "Calculator"
     case clipboard = "Clipboard History"
     case dictation = "MyVoice"
@@ -34,6 +35,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .advanced: return "wrench.and.screwdriver.fill"
         case .about: return "sparkle"
         case .applications: return "square.grid.2x2.fill"
+        case .calendar: return "calendar"
         case .calculator: return "plus.forwardslash.minus"
         case .clipboard: return "list.clipboard.fill"
         case .dictation: return "mic.fill"
@@ -49,6 +51,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general, .shortcuts, .advanced, .about: return Color.white.opacity(0.14)
         case .applications: return Color(red: 0.25, green: 0.45, blue: 0.95)
+        case .calendar: return Color(red: 0.94, green: 0.28, blue: 0.26)
         case .calculator: return Color(red: 0.42, green: 0.44, blue: 0.48)
         case .clipboard: return Color(red: 0.68, green: 0.42, blue: 0.20)
         case .dictation: return Color(red: 0.88, green: 0.28, blue: 0.30)
@@ -67,6 +70,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .advanced: return "Manage Rust indexer, storage database, and maintenance tools."
         case .about: return "Native macOS launcher powered by a zero-dependency Rust core."
         case .applications: return "Running apps and /Applications are prioritized for instant switching."
+        case .calendar: return "Show your next upcoming Apple Calendar event at the top of the launcher."
         case .calculator: return "Instant math, percentages, hex/binary, and unit conversions."
         case .clipboard: return "Search for text, links, and code you copied earlier and paste it again."
         case .dictation: return "Offline Whisper.cpp Metal voice-to-text triggered by Right ⌘ tap."
@@ -401,6 +405,7 @@ struct SettingsRootView: View {
         case .advanced: advancedBody
         case .about: aboutBody
         case .applications: applicationsBody
+        case .calendar: CalendarSettingsBody(calendar: vm.calendarManager)
         case .calculator: calculatorBody
         case .clipboard: clipboardBody
         case .dictation: dictationBody
@@ -464,6 +469,37 @@ struct SettingsRootView: View {
             }
 
             SettingsCard {
+                SettingsRow(title: "Liquid Glass Style", subtitle: "Clear delivers maximum transparency & specular glow; Frosted uses native Tahoe blur") {
+                    HStack(spacing: 6) {
+                        ForEach(LauncherGlassStyle.allCases) { style in
+                            DarkPillButton(style.rawValue, active: vm.glassStyle == style) {
+                                vm.setGlassStyle(style)
+                            }
+                        }
+                    }
+                }
+                SettingsDivider()
+                SettingsRow(title: "Panel Appearance", subtitle: "Follow macOS Auto or lock the glass panel to Dark / Light") {
+                    HStack(spacing: 6) {
+                        ForEach(LauncherAppearanceMode.allCases) { mode in
+                            DarkPillButton(mode.rawValue, active: vm.appearanceMode == mode) {
+                                vm.setAppearanceMode(mode)
+                            }
+                        }
+                    }
+                }
+            }
+
+            SettingsCard {
+                SettingsRow(title: "Launch at Login", subtitle: "Automatically start Mycast in the background when you sign in to macOS") {
+                    Toggle("", isOn: Binding(
+                        get: { vm.launchAtLogin },
+                        set: { vm.setLaunchAtLogin($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+                SettingsDivider()
                 SettingsRow(title: "Show in Menu Bar", subtitle: "Display the Mycast icon in the macOS menu bar") {
                     Toggle("", isOn: Binding(
                         get: { vm.showInMenuBar },
@@ -1161,5 +1197,144 @@ private struct DarkPillButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+    }
+}
+
+private struct CalendarSettingsBody: View {
+    @ObservedObject var calendar: CalendarManager
+
+    var body: some View {
+        VStack(spacing: 14) {
+            SettingsCard {
+                SettingsRow(
+                    title: "Show Upcoming Event Banner",
+                    subtitle: "Displays your closest active or upcoming event above Suggestions (hidden when nothing is within your window)"
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { calendar.enabled },
+                        set: { calendar.setEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: "Calendar Access",
+                    subtitle: authSubtitle
+                ) {
+                    switch calendar.authState {
+                    case .authorized:
+                        Text("Granted")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.green)
+                    case .notDetermined:
+                        DarkPillButton("Grant Access") {
+                            calendar.requestAccess()
+                        }
+                    case .denied:
+                        DarkPillButton("Open Privacy Settings") {
+                            calendar.openSystemCalendarSettings()
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: "Upcoming Window",
+                    subtitle: "Ignore distant events outside this window (e.g. next month or next year)"
+                ) {
+                    HStack(spacing: 5) {
+                        ForEach(CalendarLookahead.allCases) { window in
+                            DarkPillButton(window.rawValue, active: calendar.lookahead == window) {
+                                calendar.setLookahead(window)
+                            }
+                        }
+                    }
+                }
+
+                SettingsDivider()
+
+                SettingsRow(
+                    title: "Include All-Day Events",
+                    subtitle: "Off by default so holidays and birthdays don't occupy the top bar all day"
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { calendar.includeAllDay },
+                        set: { calendar.setIncludeAllDay($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+            }
+
+            if !calendar.availableCalendars.isEmpty {
+                SettingsCard {
+                    ForEach(Array(calendar.availableCalendars.enumerated()), id: \.element.id) { idx, cal in
+                        if idx > 0 { SettingsDivider() }
+                        SettingsRow(title: cal.title, subtitle: cal.sourceTitle) {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(cal.color)
+                                    .frame(width: 9, height: 9)
+                                Toggle("", isOn: Binding(
+                                    get: { !calendar.excludedCalendarIDs.contains(cal.id) },
+                                    set: { _ in calendar.toggleCalendarIncluded(cal.id) }
+                                ))
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if calendar.authState == .authorized {
+                SettingsCard {
+                    if calendar.upcomingEvents.isEmpty {
+                        SettingsRow(
+                            title: "No Upcoming Events",
+                            subtitle: "Nothing scheduled within the next \(calendar.lookahead.rawValue.lowercased()) — banner stays hidden"
+                        ) {
+                            DarkPillButton("Refresh") {
+                                calendar.refresh()
+                            }
+                        }
+                    } else {
+                        ForEach(Array(calendar.upcomingEvents.prefix(5).enumerated()), id: \.element.id) { idx, ev in
+                            if idx > 0 { SettingsDivider() }
+                            SettingsRow(title: ev.title, subtitle: "\(ev.calendarTitle) · \(ev.statusText(at: calendar.now))") {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(ev.color)
+                                        .frame(width: 8, height: 8)
+                                    if ev.meetingURL != nil {
+                                        DarkPillButton(ev.meetingServiceLabel) {
+                                            calendar.openEvent(ev, preferMeetingLink: true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear {
+            calendar.refresh()
+        }
+    }
+
+    private var authSubtitle: String {
+        switch calendar.authState {
+        case .authorized:
+            return "Connected to Apple Calendar via EventKit (\(calendar.availableCalendars.count) calendars)"
+        case .notDetermined:
+            return "Mycast needs read access to Apple Calendar to display upcoming events"
+        case .denied:
+            return "Denied — enable Calendar access for Mycast in System Settings → Privacy & Security"
+        }
     }
 }

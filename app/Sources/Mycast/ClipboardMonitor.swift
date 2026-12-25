@@ -59,6 +59,11 @@ final class ClipboardMonitor {
         timer = nil
     }
 
+    /// Tell the poll loop to skip recording the current pasteboard change (e.g. live intermediate editor syncs).
+    func markPasteboardSynced() {
+        lastChangeCount = NSPasteboard.general.changeCount
+    }
+
     func writeToPasteboard(_ text: String, suppressRecord: Bool = false) {
         if suppressRecord {
             ignoreNextChange = true
@@ -88,22 +93,32 @@ final class ClipboardMonitor {
 
     func copyAndPaste(_ text: String, into targetApp: NSRunningApplication?) {
         writeToPasteboard(text, suppressRecord: false)
-        pasteInto(targetApp)
+        pasteInto(targetApp, delay: 0.06)
     }
 
     func copyAndPasteImage(filePath: String, into targetApp: NSRunningApplication?) {
         writeImageToPasteboard(filePath: filePath, suppressRecord: false)
-        pasteInto(targetApp)
+        pasteInto(targetApp, delay: 0.10)
     }
 
-    private func pasteInto(_ targetApp: NSRunningApplication?) {
-        guard let app = targetApp,
-              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-            return
+    private func pasteInto(_ targetApp: NSRunningApplication?, delay: TimeInterval) {
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let resolved: NSRunningApplication? = {
+            if let app = targetApp, !app.isTerminated, app.processIdentifier != myPID {
+                return app
+            }
+            if let front = NSWorkspace.shared.frontmostApplication,
+               !front.isTerminated, front.processIdentifier != myPID {
+                return front
+            }
+            return nil
+        }()
+        guard let app = resolved else { return }
+        if !app.isActive {
+            app.activate()
         }
-        app.activate()
         guard WindowManager.isAccessibilityTrusted else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             Self.sendCommandV()
         }
     }

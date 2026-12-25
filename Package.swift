@@ -36,7 +36,8 @@ let package = Package(
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("IOKit"),
-                .linkedFramework("Vision")
+                .linkedFramework("Vision"),
+                .linkedFramework("EventKit")
             ]
         )
     ]

@@ -1,14 +1,38 @@
 import AppKit
 import SwiftUI
 
-/// Floating 1:1 Raycast Tahoe Liquid Glass panel (`NSGlassEffectView` with zero corner artifacts).
+enum LauncherGlassStyle: String, CaseIterable, Identifiable {
+    case regular = "Liquid Glass"
+    case clear = "Clear Glass"
+
+    var id: String { rawValue }
+}
+
+enum LauncherAppearanceMode: String, CaseIterable, Identifiable {
+    case auto = "Auto"
+    case dark = "Dark"
+    case light = "Light"
+
+    var id: String { rawValue }
+
+    var nsAppearance: NSAppearance? {
+        switch self {
+        case .auto: return nil
+        case .dark: return NSAppearance(named: .darkAqua)
+        case .light: return NSAppearance(named: .aqua)
+        }
+    }
+}
+
+/// Floating macOS Tahoe Liquid Glass panel (`NSGlassEffectView` with crisp fluorescent specular edges and zero corner artifacts).
 final class LauncherPanel: NSPanel {
     var onDismiss: (() -> Void)?
     var shouldKeepVisibleOnResign: (() -> Bool)?
+    private var glassSurface: AnyObject?
 
     private static let contentWidth: CGFloat = 750
     private static let contentHeight: CGFloat = 474
-    private static let shadowInset: CGFloat = 24
+    private static let shadowInset: CGFloat = 56
     private static let radius: CGFloat = 24
 
     init<Content: View>(rootView: Content) {
@@ -53,15 +77,11 @@ final class LauncherPanel: NSPanel {
         let surfaceView: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView(frame: innerFrame)
-            glass.style = .regular
+            glass.style = .clear
             glass.cornerRadius = Self.radius
-            glass.tintColor = NSColor(name: nil) { appearance in
-                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                return isDark
-                    ? NSColor(srgbRed: 0.075, green: 0.075, blue: 0.082, alpha: 0.78)
-                    : NSColor(srgbRed: 0.96, green: 0.96, blue: 0.97, alpha: 0.78)
-            }
+            glass.tintColor = nil
             glass.contentView = hosting
+            self.glassSurface = glass
             surfaceView = glass
         } else {
             let visualEffect = NSVisualEffectView(frame: innerFrame)
@@ -89,19 +109,36 @@ final class LauncherPanel: NSPanel {
         let shadowHost = NSView(frame: innerFrame)
         shadowHost.wantsLayer = true
         shadowHost.layer?.backgroundColor = NSColor.clear.cgColor
-        shadowHost.shadow = {
-            let s = NSShadow()
-            s.shadowBlurRadius = 24
-            s.shadowOffset = NSSize(width: 0, height: -10)
-            s.shadowColor = NSColor.black.withAlphaComponent(0.48)
-            return s
-        }()
+        shadowHost.layer?.masksToBounds = false
+        shadowHost.layer?.shadowColor = NSColor.black.cgColor
+        shadowHost.layer?.shadowOpacity = 0.42
+        shadowHost.layer?.shadowRadius = 16
+        shadowHost.layer?.shadowOffset = CGSize(width: 0, height: -8)
+        shadowHost.layer?.shadowPath = CGPath(
+            roundedRect: shadowHost.bounds,
+            cornerWidth: Self.radius,
+            cornerHeight: Self.radius,
+            transform: nil
+        )
         surfaceView.frame = shadowHost.bounds
         surfaceView.autoresizingMask = [.width, .height]
         shadowHost.addSubview(surfaceView)
         container.addSubview(shadowHost)
 
         contentView = container
+    }
+
+    func applyGlassStyle(_ style: LauncherGlassStyle, appearance mode: LauncherAppearanceMode) {
+        self.appearance = mode.nsAppearance
+        if #available(macOS 26.0, *), let glass = glassSurface as? NSGlassEffectView {
+            glass.tintColor = nil
+            switch style {
+            case .regular:
+                glass.style = .regular
+            case .clear:
+                glass.style = .clear
+            }
+        }
     }
 
     override var canBecomeKey: Bool { true }
@@ -111,14 +148,8 @@ final class LauncherPanel: NSPanel {
         super.resignKey()
         if shouldKeepVisibleOnResign?() == true { return }
         if attachedSheet == nil && isVisible {
-            saveCurrentPosition()
             onDismiss?()
         }
-    }
-
-    func saveCurrentPosition() {
-        guard let screen = self.screen ?? NSScreen.main else { return }
-        RaycastImporter.saveWindowOrigin(frame.origin, for: screen)
     }
 
     func positionOnActiveScreen() {
@@ -127,17 +158,8 @@ final class LauncherPanel: NSPanel {
         guard let screen else { return }
         let sf = screen.visibleFrame
 
-        if let saved = RaycastImporter.savedWindowOrigin(for: screen) {
-            let clampedX = min(max(saved.x, sf.minX), sf.maxX - frame.width)
-            let clampedY = min(max(saved.y - frame.height, sf.minY), sf.maxY - frame.height)
-            let directY = min(max(saved.y, sf.minY), sf.maxY - frame.height)
-            let finalY = (saved.y + frame.height > sf.maxY) ? clampedY : directY
-            setFrameOrigin(NSPoint(x: round(clampedX), y: round(finalY)))
-            return
-        }
-
         let x = sf.midX - frame.width / 2
-        let y = sf.maxY - frame.height - max(60, sf.height * 0.12)
+        let y = sf.midY - frame.height / 2
         setFrameOrigin(NSPoint(x: round(x), y: round(y)))
     }
 }
