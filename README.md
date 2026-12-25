@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="app/Resources/AppIcon.png" width="120" alt="Mycast App Icon" />
+</p>
+
 # Mycast
 
 An ultra-fast, local-first native macOS launcher & productivity suite powered by a **zero-dependency Rust core** (`libmycast_core.a`) and a **native SwiftUI + AppKit UI** with macOS Liquid Glass. Zero telemetry, zero accounts, zero subscriptions.

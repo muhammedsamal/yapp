@@ -252,14 +252,10 @@ struct SettingsRootView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     // Header badge (Local-only / Zero Telemetry)
                     HStack(spacing: 10) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.white.opacity(0.08))
-                                .frame(width: 30, height: 30)
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.white.opacity(0.8))
-                        }
+                        Image(nsImage: NSApp.applicationIconImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 32, height: 32)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Mycast Local")
                                 .font(.system(size: 12.5, weight: .semibold))
@@ -366,23 +362,30 @@ struct SettingsRootView: View {
 
     private func heroHeader(for sec: SettingsSection) -> some View {
         VStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [sec.iconColor.opacity(0.95), sec.iconColor.opacity(0.65)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+            if sec == .about {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 64, height: 64)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [sec.iconColor.opacity(0.95), sec.iconColor.opacity(0.65)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         )
-                    )
-                    .frame(width: 54, height: 54)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color.white.opacity(0.18), lineWidth: 0.75)
-                    )
-                Image(systemName: sec.icon)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(.white)
+                        .frame(width: 54, height: 54)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(Color.white.opacity(0.18), lineWidth: 0.75)
+                        )
+                    Image(systemName: sec.icon)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
             }
 
             Text(sec.rawValue)
