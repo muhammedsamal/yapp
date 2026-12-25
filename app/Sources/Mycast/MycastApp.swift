@@ -242,7 +242,6 @@ final class MycastApp: NSObject, NSApplicationDelegate {
     private func installKeyboardMonitor() {
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let panel = self.panel, panel.isVisible, event.window === panel else { return event }
-            if self.viewModel.showManager { return event }
 
             let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 

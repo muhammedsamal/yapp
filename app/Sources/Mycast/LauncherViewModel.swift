@@ -23,7 +23,6 @@ final class LauncherViewModel: ObservableObject {
     @Published var browsingPreview: FilePreviewContent? = nil
     @Published var queryUs: Int = 0
     @Published var stats: EngineStats = .empty
-    @Published var showManager: Bool = false
     @Published var toastMessage: String?
     @Published var snippets: [SnippetModel] = []
     @Published var quicklinks: [QuicklinkModel] = []
@@ -209,12 +208,7 @@ final class LauncherViewModel: ObservableObject {
         calendarManager.stopLiveTick()
         showSystemMonitor = false
         showMediaConverter = false
-        showActionsMenu = false
-        actionFilter = ""
-        selectedActionIndex = 0
-        renamingURL = nil
-        renameDraft = ""
-        uninstallPreview = nil
+        closeActionsMenu()
         folderStack.removeAll()
         browsingFolderPath = nil
         browsingAllChildren = []
@@ -225,7 +219,6 @@ final class LauncherViewModel: ObservableObject {
         query = ""
         mode = .all
         selectedIndex = 0
-        showManager = false
     }
 
     func openMediaConverter() {
@@ -634,7 +627,7 @@ final class LauncherViewModel: ObservableObject {
         preferredMainHotkey = RaycastImporter.savedGlobalHotkey
         onHotkeysChanged?()
         let hkLabel = rc.globalHotkey.map(HotkeySpec.display) ?? "default"
-        showToast("Synced Raycast plist (\(hkLabel), \(rc.windowPositions.count) display positions)")
+        showToast("Synced Raycast hotkey (\(hkLabel))")
     }
 
     func importRayconfigInteractive() {

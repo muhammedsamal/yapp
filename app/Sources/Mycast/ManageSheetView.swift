@@ -462,8 +462,8 @@ struct SettingsRootView: View {
                 }
                 SettingsDivider()
                 SettingsRow(
-                    title: "Sync Raycast macOS Preferences",
-                    subtitle: "Sync global hotkey, appearance, and per-display window positions from com.raycast.macos"
+                    title: "Sync Raycast Global Hotkey",
+                    subtitle: "Import the global launcher hotkey from com.raycast.macos preferences"
                 ) {
                     DarkPillButton("Sync Plist") {
                         vm.syncFromRaycastPlist()

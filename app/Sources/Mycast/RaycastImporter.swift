@@ -3,9 +3,6 @@ import Foundation
 
 struct RaycastPlistSettings {
     var globalHotkey: String?
-    var followSystemAppearance: Bool = true
-    var preferredWindowMode: String = "default"
-    var windowPositions: [String: NSPoint] = [:]
 }
 
 struct RayconfigImportSummary {
@@ -20,8 +17,6 @@ struct RayconfigImportSummary {
 /// user-exported `.rayconfig` JSON archives into Mycast.
 enum RaycastImporter {
     private static let globalHotkeyKey = "mycast.globalHotkey"
-    private static let followSystemKey = "mycast.followSystemAppearance"
-    private static let windowPositionsKey = "mycast.windowPositions"
     private static let didBootstrapPlistKey = "mycast.didBootstrapRaycastPlist"
 
     /// Read readable settings from Raycast's local macOS plist (`~/Library/Preferences/com.raycast.macos.plist`).
@@ -31,20 +26,6 @@ enum RaycastImporter {
 
         if let hk = domain.string(forKey: "raycastGlobalHotkey"), !hk.isEmpty {
             settings.globalHotkey = hk
-        }
-        if domain.object(forKey: "raycastShouldFollowSystemAppearance") != nil {
-            settings.followSystemAppearance = domain.bool(forKey: "raycastShouldFollowSystemAppearance")
-        }
-        if let mode = domain.string(forKey: "raycastPreferredWindowMode") {
-            settings.preferredWindowMode = mode
-        }
-        if let posMap = domain.dictionary(forKey: "mainWindowPositionCache") as? [String: String] {
-            for (k, v) in posMap {
-                let pt = NSPointFromString(v)
-                if pt != .zero {
-                    settings.windowPositions[k] = pt
-                }
-            }
         }
         return settings
     }
@@ -59,14 +40,6 @@ enum RaycastImporter {
         if let hk = rc.globalHotkey {
             ud.set(hk, forKey: globalHotkeyKey)
         }
-        ud.set(rc.followSystemAppearance, forKey: followSystemKey)
-        if !rc.windowPositions.isEmpty {
-            var encoded: [String: String] = [:]
-            for (k, pt) in rc.windowPositions {
-                encoded[k] = NSStringFromPoint(pt)
-            }
-            ud.set(encoded, forKey: windowPositionsKey)
-        }
         ud.set(true, forKey: didBootstrapPlistKey)
         return rc
     }
@@ -74,38 +47,6 @@ enum RaycastImporter {
     static var savedGlobalHotkey: String {
         get { UserDefaults.standard.string(forKey: globalHotkeyKey) ?? "Command-49" }
         set { UserDefaults.standard.set(newValue, forKey: globalHotkeyKey) }
-    }
-
-    static var followSystemAppearance: Bool {
-        get {
-            if UserDefaults.standard.object(forKey: followSystemKey) == nil { return true }
-            return UserDefaults.standard.bool(forKey: followSystemKey)
-        }
-        set { UserDefaults.standard.set(newValue, forKey: followSystemKey) }
-    }
-
-    static func savedWindowOrigin(for screen: NSScreen) -> NSPoint? {
-        guard let map = UserDefaults.standard.dictionary(forKey: windowPositionsKey) as? [String: String] else {
-            return nil
-        }
-        let f = screen.frame
-        let key = String(format: "(%.1f, %.1f, %.1f, %.1f)", f.origin.x, f.origin.y, f.width, f.height)
-        if let exact = map[key] {
-            return NSPointFromString(exact)
-        }
-        // Match Raycast's "<displayID>(x, y, w, h)" key suffix!
-        if let match = map.first(where: { $0.key.hasSuffix(key) }) {
-            return NSPointFromString(match.value)
-        }
-        return nil
-    }
-
-    static func saveWindowOrigin(_ origin: NSPoint, for screen: NSScreen) {
-        var map = (UserDefaults.standard.dictionary(forKey: windowPositionsKey) as? [String: String]) ?? [:]
-        let f = screen.frame
-        let key = String(format: "(%.1f, %.1f, %.1f, %.1f)", f.origin.x, f.origin.y, f.width, f.height)
-        map[key] = NSStringFromPoint(origin)
-        UserDefaults.standard.set(map, forKey: windowPositionsKey)
     }
 
     /// Import an unencrypted `.rayconfig` JSON file exported from Raycast ("Export Settings & Data" without password).

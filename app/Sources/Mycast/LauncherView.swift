@@ -140,14 +140,28 @@ struct LauncherView: View {
     @ViewBuilder
     private func folderChip(path: String) -> some View {
         let title = URL(fileURLWithPath: path).lastPathComponent
-        let chip = Button {
+        glassChip(icon: "folder.fill", title: title.isEmpty ? "/" : title) {
             vm.leaveFolder()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "folder.fill")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.blue.opacity(0.9))
-                Text(title.isEmpty ? "/" : title)
+        }
+    }
+
+    @ViewBuilder
+    private var modeChip: some View {
+        glassChip(icon: nil, title: vm.mode.label) {
+            vm.mode = .all
+        }
+    }
+
+    @ViewBuilder
+    private func glassChip(icon: String?, title: String, action: @escaping () -> Void) -> some View {
+        let chip = Button(action: action) {
+            HStack(spacing: icon == nil ? 4 : 5) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.blue.opacity(0.9))
+                }
+                Text(title)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
                 Image(systemName: "xmark")
@@ -162,31 +176,7 @@ struct LauncherView: View {
         if #available(macOS 26.0, *) {
             chip.glassEffect(.regular.interactive(), in: .capsule)
         } else {
-            chip.background(Color.white.opacity(0.12), in: Capsule())
-        }
-    }
-
-    @ViewBuilder
-    private var modeChip: some View {
-        let chip = Button {
-            vm.mode = .all
-        } label: {
-            HStack(spacing: 4) {
-                Text(vm.mode.label)
-                    .font(.system(size: 12, weight: .medium))
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .opacity(0.7)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-        }
-        .buttonStyle(.plain)
-
-        if #available(macOS 26.0, *) {
-            chip.glassEffect(.regular.interactive(), in: .capsule)
-        } else {
-            chip.background(Color.white.opacity(0.12), in: Capsule())
+            chip.background(GlassPalette.cardFill, in: Capsule())
         }
     }
 
@@ -407,7 +397,7 @@ struct LauncherView: View {
                         .foregroundStyle(.primary.opacity(0.85))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
-                        .background(Color.white.opacity(0.09), in: Capsule())
+                        .background(GlassPalette.cardFill, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 openInFinderButton(path: path)

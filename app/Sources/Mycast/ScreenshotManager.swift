@@ -306,41 +306,18 @@ final class ScreenshotManager: ObservableObject {
     }
 
     func captureTextOCR() {
-        let tmpURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mycast_ocr_\(UUID().uuidString).png")
-        var args = ["-i", "-t", "png"]
-        if !playShutterSound { args.append("-x") }
-        args.append(tmpURL.path)
-
-        isCapturing = true
-        Task.detached(priority: .userInitiated) { [weak self] in
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            proc.arguments = args
-            guard (try? proc.run()) != nil else {
-                await MainActor.run { [weak self] in self?.isCapturing = false }
-                return
-            }
-            proc.waitUntilExit()
-
-            guard proc.terminationStatus == 0,
-                  let data = try? Data(contentsOf: tmpURL),
-                  let img = NSImage(data: data) else {
-                try? FileManager.default.removeItem(at: tmpURL)
-                await MainActor.run { [weak self] in self?.isCapturing = false }
-                return
-            }
-            try? FileManager.default.removeItem(at: tmpURL)
-
-            let text = Self.recognizeText(in: img)
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                self.isCapturing = false
-                if text.isEmpty {
-                    self.onToast?("No text detected")
-                } else {
-                    self.clipboardMonitor.writeToPasteboard(text, suppressRecord: false)
-                    self.onToast?("OCR copied \(text.count) chars")
+        captureTemporaryImage(args: ["-i", "-t", "png"]) { [weak self] img, _ in
+            guard let self else { return }
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let text = Self.recognizeText(in: img)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    if text.isEmpty {
+                        self.onToast?("No text detected")
+                    } else {
+                        self.clipboardMonitor.writeToPasteboard(text, suppressRecord: false)
+                        self.onToast?("OCR copied \(text.count) chars")
+                    }
                 }
             }
         }
@@ -405,6 +382,25 @@ final class ScreenshotManager: ObservableObject {
     }
 
     private func runScreenCapture(args: [String]) {
+        captureTemporaryImage(args: args) { [weak self] img, data in
+            guard let self else { return }
+            self.copyImageToClipboard(img, pngData: data)
+
+            var savedURL: URL? = nil
+            if self.saveMode == .copyAndSave {
+                savedURL = self.saveImageToDisk(img)
+            }
+
+            if self.openEditorAfterCapture {
+                self.openEditor(with: img, existingFileURL: savedURL)
+            }
+        }
+    }
+
+    private func captureTemporaryImage(
+        args: [String],
+        onCaptured: @escaping @MainActor (NSImage, Data) -> Void
+    ) {
         let tmpURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("mycast_shot_\(UUID().uuidString).png")
         var fullArgs = args
@@ -437,16 +433,7 @@ final class ScreenshotManager: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.isCapturing = false
-                self.copyImageToClipboard(img, pngData: data)
-
-                var savedURL: URL? = nil
-                if self.saveMode == .copyAndSave {
-                    savedURL = self.saveImageToDisk(img)
-                }
-
-                if self.openEditorAfterCapture {
-                    self.openEditor(with: img, existingFileURL: savedURL)
-                }
+                onCaptured(img, data)
             }
         }
     }
@@ -553,6 +540,21 @@ final class ScreenshotManager: ObservableObject {
         return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.96])
     }
 
+    private static func makeRGBABitmap(width: Int, height: Int) -> NSBitmapImageRep? {
+        NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+    }
+
     static func applyBeautify(image: NSImage, options: BeautifyOptions) -> NSImage {
         guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return image }
         let scale = max(1.0, CGFloat(cg.width) / max(1.0, image.size.width))
@@ -561,18 +563,8 @@ final class ScreenshotManager: ObservableObject {
         let outW = Int(CGFloat(cg.width) + pad * 2)
         let outH = Int(CGFloat(cg.height) + pad * 2)
 
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: outW,
-            pixelsHigh: outH,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ), let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+        guard let rep = makeRGBABitmap(width: outW, height: outH),
+              let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
             return image
         }
 
@@ -633,18 +625,8 @@ final class ScreenshotManager: ObservableObject {
         let height = CGFloat(pxH)
         let scaleFactor = max(1.0, width / max(1.0, baseImage.size.width))
 
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pxW,
-            pixelsHigh: pxH,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ), let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+        guard let rep = makeRGBABitmap(width: pxW, height: pxH),
+              let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
             return baseImage
         }
 

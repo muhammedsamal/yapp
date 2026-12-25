@@ -634,26 +634,25 @@ impl MycastEngine {
             }
             let name_m = fuzzy_match(query, &q.name);
             let kw_exact = q.keyword.eq_ignore_ascii_case(query);
-            if kw_exact || name_m.is_some() {
-                let (score, matches) = if kw_exact {
-                    (220, Vec::new())
-                } else {
-                    let m = name_m.unwrap();
-                    (m.score + 50, m.indices)
-                };
-                out.push(SearchItem {
-                    id: key,
-                    kind: "quicklink",
-                    title: q.name.clone(),
-                    subtitle: format!("Type `{} <query>`  •  {}", q.keyword, q.url_template),
-                    payload: q.url_template.clone(),
-                    badge: q.keyword.clone(),
-                    score: score + boost,
-                    matches,
-                    pinned: false,
-                    meta: q.id.to_string(),
-                });
-            }
+            let (score, matches) = if kw_exact {
+                (220, Vec::new())
+            } else if let Some(m) = name_m {
+                (m.score + 50, m.indices)
+            } else {
+                continue;
+            };
+            out.push(SearchItem {
+                id: key,
+                kind: "quicklink",
+                title: q.name.clone(),
+                subtitle: format!("Type `{} <query>`  •  {}", q.keyword, q.url_template),
+                payload: q.url_template.clone(),
+                badge: q.keyword.clone(),
+                score: score + boost,
+                matches,
+                pinned: false,
+                meta: q.id.to_string(),
+            });
         }
     }
 

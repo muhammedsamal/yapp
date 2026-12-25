@@ -37,7 +37,7 @@ struct MediaConverterView: View {
             .padding(.bottom, 10)
 
             Rectangle()
-                .fill(Color.white.opacity(0.08))
+                .fill(GlassPalette.divider)
                 .frame(height: 0.75)
 
             HStack(spacing: 0) {
@@ -45,7 +45,7 @@ struct MediaConverterView: View {
                     .frame(width: 295)
 
                 Rectangle()
-                    .fill(Color.white.opacity(0.08))
+                    .fill(GlassPalette.divider)
                     .frame(width: 0.75)
                     .padding(.vertical, 8)
 
@@ -100,11 +100,11 @@ struct MediaConverterView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
-                    .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background(GlassPalette.zebraFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(style: StrokeStyle(lineWidth: 0.8, dash: [4]))
-                            .foregroundStyle(Color.white.opacity(0.14))
+                            .foregroundStyle(GlassPalette.cardBorder)
                     )
                     .onTapGesture { converter.pickFilesInteractive() }
                 } else {
@@ -136,7 +136,7 @@ struct MediaConverterView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(GlassPalette.cardFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                     }
                 }
@@ -169,7 +169,7 @@ struct MediaConverterView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(GlassPalette.zebraFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -331,7 +331,7 @@ struct MediaConverterView: View {
                         .padding(.vertical, 7)
                         .background(
                             converter.files.isEmpty || converter.isConverting
-                                ? Color.white.opacity(0.12)
+                                ? GlassPalette.cardFill
                                 : Color.accentColor.opacity(0.85),
                             in: Capsule()
                         )
@@ -341,7 +341,7 @@ struct MediaConverterView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .background(Color.white.opacity(0.03))
+            .background(GlassPalette.zebraFill)
         }
     }
 
@@ -355,7 +355,7 @@ struct MediaConverterView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(GlassPalette.zebraFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func iconFor(_ kind: MediaKind) -> String {
@@ -405,8 +405,8 @@ private struct SmallGlassButton: View {
             .foregroundStyle(.primary.opacity(0.9))
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(Color.white.opacity(hovered ? 0.14 : 0.08), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.6))
+            .background(hovered ? GlassPalette.selectionFill : GlassPalette.cardFill, in: Capsule())
+            .overlay(Capsule().stroke(GlassPalette.cardBorder, lineWidth: 0.6))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }

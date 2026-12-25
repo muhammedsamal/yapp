@@ -135,12 +135,22 @@ final class WindowManager {
         return true
     }
 
+    private static func asAXElement(_ ref: CFTypeRef?) -> AXUIElement? {
+        guard let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+        return unsafeBitCast(ref, to: AXUIElement.self)
+    }
+
+    private static func asAXValue(_ ref: CFTypeRef?) -> AXValue? {
+        guard let ref, CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
+        return unsafeBitCast(ref, to: AXValue.self)
+    }
+
     private static func resolveTargetWindow(for appElement: AXUIElement) -> AXUIElement? {
         for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
             var ref: CFTypeRef?
             if AXUIElementCopyAttributeValue(appElement, attr as CFString, &ref) == .success,
-               let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() {
-                return (ref as! AXUIElement)
+               let el = asAXElement(ref) {
+                return el
             }
         }
         var windowsRef: CFTypeRef?
@@ -188,14 +198,14 @@ final class WindowManager {
         var sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef) == .success,
               AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &sizeRef) == .success,
-              let posVal = posRef, CFGetTypeID(posVal) == AXValueGetTypeID(),
-              let sizeVal = sizeRef, CFGetTypeID(sizeVal) == AXValueGetTypeID() else {
+              let posVal = Self.asAXValue(posRef),
+              let sizeVal = Self.asAXValue(sizeRef) else {
             return nil
         }
         var pos = CGPoint.zero
         var size = CGSize.zero
-        AXValueGetValue(posVal as! AXValue, .cgPoint, &pos)
-        AXValueGetValue(sizeVal as! AXValue, .cgSize, &size)
+        AXValueGetValue(posVal, .cgPoint, &pos)
+        AXValueGetValue(sizeVal, .cgSize, &size)
         return CGRect(origin: pos, size: size)
     }
 
