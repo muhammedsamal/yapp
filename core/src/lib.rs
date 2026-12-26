@@ -123,6 +123,7 @@ struct SearchItem {
 
 pub struct MycastEngine {
     storage: Storage,
+    home_dir: String,
     apps: Arc<RwLock<Vec<AppEntry>>>,
     running_apps: RwLock<HashSet<String>>,
     files: Arc<RwLock<Vec<FileEntry>>>,
@@ -137,6 +138,7 @@ pub struct MycastEngine {
 impl MycastEngine {
     pub fn new(db_path: &str) -> Result<Self, String> {
         let storage = Storage::open(db_path)?;
+        let home_dir = std::env::var("HOME").unwrap_or_default();
         let clipboard = storage.load_clipboard(500).unwrap_or_default();
         let snippets = storage.load_snippets().unwrap_or_default();
         let quicklinks = storage.load_quicklinks().unwrap_or_default();
@@ -151,6 +153,7 @@ impl MycastEngine {
 
         Ok(Self {
             storage,
+            home_dir,
             apps: Arc::new(RwLock::new(apps)),
             running_apps: RwLock::new(HashSet::new()),
             files: Arc::new(RwLock::new(Vec::new())),
@@ -202,14 +205,12 @@ impl MycastEngine {
         }
     }
 
-    fn frecency_boost(&self, key: &str) -> i32 {
-        let Ok(map) = self.frecency.read() else {
-            return 0;
-        };
+    #[inline]
+    fn frecency_boost_in(map: &HashMap<String, FrecencyEntry>, now: i64, key: &str) -> i32 {
         let Some(entry) = map.get(key) else {
             return 0;
         };
-        let age_hours = ((now_unix() - entry.last_used).max(0)) / 3600;
+        let age_hours = ((now - entry.last_used).max(0)) / 3600;
         let recency = if age_hours < 4 {
             60
         } else if age_hours < 24 {
@@ -220,6 +221,13 @@ impl MycastEngine {
             5
         };
         ((entry.use_count.min(40) as i32) * 8) + recency
+    }
+
+    fn frecency_boost(&self, key: &str) -> i32 {
+        let Ok(map) = self.frecency.read() else {
+            return 0;
+        };
+        Self::frecency_boost_in(&map, now_unix(), key)
     }
 
     pub fn search_json(&self, raw_query: &str, mode: u32, limit: usize) -> String {
@@ -400,15 +408,23 @@ impl MycastEngine {
 
     fn collect_files(&self, query: &str, q_bytes: &[u8], cap: usize, out: &mut Vec<SearchItem>) {
         let Ok(files) = self.files.read() else { return };
+        let frecency = self.frecency.read().ok();
+        let now = now_unix();
+
         if query.is_empty() {
+            let mut key_buf = String::with_capacity(128);
             for f in files.iter().take(cap) {
-                let key = format!("file:{}", f.path);
-                let boost = self.frecency_boost(&key);
+                key_buf.clear();
+                key_buf.push_str("file:");
+                key_buf.push_str(&f.path);
+                let boost = frecency
+                    .as_deref()
+                    .map_or(0, |m| Self::frecency_boost_in(m, now, &key_buf));
                 out.push(SearchItem {
-                    id: key,
+                    id: key_buf.clone(),
                     kind: "file",
-                    title: f.name.clone(),
-                    subtitle: f.dir_display.clone(),
+                    title: f.name().to_string(),
+                    subtitle: f.dir_display(&self.home_dir),
                     payload: f.path.clone(),
                     badge: if f.is_dir { "Folder" } else { "File" }.to_string(),
                     score: 50 + boost,
@@ -420,51 +436,62 @@ impl MycastEngine {
             return;
         }
 
-        // Fast pass: reject non-matching filenames via raw byte subsequence check first.
-        let mut hits: Vec<SearchItem> = Vec::with_capacity(cap * 2);
-        for f in files.iter() {
+        // Fast pass: reject non-matching filenames via raw byte subsequence check,
+        // score without cloning any Strings, then select top `cap` before materializing.
+        let mut hits: Vec<(i32, usize, Vec<usize>)> = Vec::with_capacity(cap * 2);
+        let mut key_buf = String::with_capacity(128);
+        for (idx, f) in files.iter().enumerate() {
             if !quick_subseq_bytes(q_bytes, &f.name_lower) {
                 continue;
             }
-            if let Some(m) = fuzzy_match(query, &f.name) {
-                let key = format!("file:{}", f.path);
-                let boost = self.frecency_boost(&key);
-                hits.push(SearchItem {
-                    id: key,
-                    kind: "file",
-                    title: f.name.clone(),
-                    subtitle: f.dir_display.clone(),
-                    payload: f.path.clone(),
-                    badge: if f.is_dir { "Folder" } else { "File" }.to_string(),
-                    score: m.score + 20 + boost,
-                    matches: m.indices,
-                    pinned: false,
-                    meta: if f.is_dir { "dir" } else { "file" }.to_string(),
-                });
+            if let Some(m) = fuzzy_match(query, f.name()) {
+                key_buf.clear();
+                key_buf.push_str("file:");
+                key_buf.push_str(&f.path);
+                let boost = frecency
+                    .as_deref()
+                    .map_or(0, |m| Self::frecency_boost_in(m, now, &key_buf));
+                hits.push((m.score + 20 + boost, idx, m.indices));
             }
         }
-        hits.sort_by_key(|a| std::cmp::Reverse(a.score));
-        hits.truncate(cap);
-        out.extend(hits);
+        if hits.len() > cap {
+            hits.select_nth_unstable_by(cap, |a, b| b.0.cmp(&a.0));
+            hits.truncate(cap);
+        }
+        hits.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        for (score, idx, matches) in hits {
+            let f = &files[idx];
+            out.push(SearchItem {
+                id: format!("file:{}", f.path),
+                kind: "file",
+                title: f.name().to_string(),
+                subtitle: f.dir_display(&self.home_dir),
+                payload: f.path.clone(),
+                badge: if f.is_dir { "Folder" } else { "File" }.to_string(),
+                score,
+                matches,
+                pinned: false,
+                meta: if f.is_dir { "dir" } else { "file" }.to_string(),
+            });
+        }
     }
 
     fn collect_clipboard(&self, query: &str, q_lower: &str, cap: usize, out: &mut Vec<SearchItem>) {
         let Ok(items) = self.clipboard.read() else { return };
-        let mut added = 0usize;
-        for (idx, item) in items.iter().enumerate() {
-            let (is_img, preview, payload, img_search_text) = if let Some(rest) = item.content.strip_prefix("__MYCAST_IMG__|") {
+
+        let build_item = |item: &ClipboardEntry, score: i32, matches: Vec<usize>| -> SearchItem {
+            let (is_img, preview, payload) = if let Some(rest) = item.content.strip_prefix("__MYCAST_IMG__|") {
                 let mut parts = rest.splitn(2, '|');
                 let path = parts.next().unwrap_or("").to_string();
-                let dims = parts.next().unwrap_or("").to_string();
+                let dims = parts.next().unwrap_or("");
                 let title = if dims.is_empty() {
                     "Image".to_string()
                 } else {
                     format!("Image ({dims})")
                 };
-                let search = format!("image png screenshot {dims} {}", item.source_app).to_lowercase();
-                (true, title, path, search)
+                (true, title, path)
             } else {
-                (false, one_line_preview(&item.content, 84), item.content.clone(), item.content_lower.clone())
+                (false, one_line_preview(&item.content, 84), item.content.clone())
             };
 
             let meta_str = if is_img {
@@ -481,29 +508,48 @@ impl MycastEngine {
             }
             .to_string();
 
-            if query.is_empty() {
-                if added >= cap {
-                    break;
-                }
-                let base_score = if item.pinned { 10_000 } else { 5_000 } - (idx as i32);
-                out.push(SearchItem {
-                    id: format!("clip:{}", item.id),
-                    kind: "clipboard",
-                    title: preview,
-                    subtitle: format_clip_subtitle(&item.source_app, item.created_at),
-                    payload,
-                    badge: badge_str,
-                    score: base_score,
-                    matches: Vec::new(),
-                    pinned: item.pinned,
-                    meta: meta_str,
-                });
-                added += 1;
-                continue;
+            SearchItem {
+                id: format!("clip:{}", item.id),
+                kind: "clipboard",
+                title: preview,
+                subtitle: format_clip_subtitle(&item.source_app, item.created_at),
+                payload,
+                badge: badge_str,
+                score,
+                matches,
+                pinned: item.pinned,
+                meta: meta_str,
             }
+        };
 
-            let sub_pos = img_search_text.find(q_lower);
-            let fuzzy = fuzzy_match(query, &preview);
+        if query.is_empty() {
+            for (idx, item) in items.iter().take(cap).enumerate() {
+                let base_score = if item.pinned { 10_000 } else { 5_000 } - (idx as i32);
+                out.push(build_item(item, base_score, Vec::new()));
+            }
+            return;
+        }
+
+        // Score borrowed slices first; clone large clipboard payloads only for top `cap` winners.
+        let mut hits: Vec<(i32, usize, Vec<usize>)> = Vec::with_capacity(cap.min(items.len()));
+        for (idx, item) in items.iter().enumerate() {
+            let (sub_pos, fuzzy) = if let Some(rest) = item.content.strip_prefix("__MYCAST_IMG__|") {
+                let mut parts = rest.splitn(2, '|');
+                let _path = parts.next();
+                let dims = parts.next().unwrap_or("");
+                let title = if dims.is_empty() {
+                    "Image".to_string()
+                } else {
+                    format!("Image ({dims})")
+                };
+                let search = format!("image png screenshot {dims} {}", item.source_app).to_lowercase();
+                (search.find(q_lower), fuzzy_match(query, &title))
+            } else {
+                let sub = item.content_lower.find(q_lower);
+                let preview = one_line_preview(&item.content, 84);
+                (sub, fuzzy_match(query, &preview))
+            };
+
             if sub_pos.is_none() && fuzzy.is_none() {
                 continue;
             }
@@ -514,18 +560,16 @@ impl MycastEngine {
                 (None, None) => unreachable!(),
             };
             let pin_bonus = if item.pinned { 40 } else { 0 };
-            out.push(SearchItem {
-                id: format!("clip:{}", item.id),
-                kind: "clipboard",
-                title: preview,
-                subtitle: format_clip_subtitle(&item.source_app, item.created_at),
-                payload,
-                badge: badge_str,
-                score: score + pin_bonus,
-                matches,
-                pinned: item.pinned,
-                meta: meta_str,
-            });
+            hits.push((score + pin_bonus, idx, matches));
+        }
+
+        if hits.len() > cap {
+            hits.select_nth_unstable_by(cap, |a, b| b.0.cmp(&a.0));
+            hits.truncate(cap);
+        }
+        hits.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        for (score, idx, matches) in hits {
+            out.push(build_item(&items[idx], score, matches));
         }
     }
 

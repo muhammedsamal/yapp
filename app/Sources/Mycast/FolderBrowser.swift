@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import ImageIO
 
-struct FolderChildItem: Identifiable, Equatable {
+struct FolderChildItem: Identifiable, Equatable, Sendable {
     let url: URL
     let name: String
     let isDirectory: Bool
@@ -12,7 +12,7 @@ struct FolderChildItem: Identifiable, Equatable {
     var id: String { url.path }
 }
 
-enum FilePreviewContent: Equatable {
+enum FilePreviewContent: Equatable, Sendable {
     case folder([FolderChildItem])
     case image(path: String, sizeText: String, modifiedText: String)
     case text(snippet: String, sizeText: String, modifiedText: String)
@@ -31,12 +31,6 @@ enum FolderBrowser {
         "png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "bmp", "tiff", "tif"
     ]
 
-    private static let dateFormatter: RelativeDateTimeFormatter = {
-        let f = RelativeDateTimeFormatter()
-        f.unitsStyle = .abbreviated
-        return f
-    }()
-
     static func listContents(of path: String, limit: Int = 250) -> [FolderChildItem] {
         let dirURL = URL(fileURLWithPath: path)
         let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .fileSizeKey, .contentModificationDateKey, .isHiddenKey]
@@ -48,6 +42,10 @@ enum FolderBrowser {
             return []
         }
 
+        let dateFormatter = RelativeDateTimeFormatter()
+        dateFormatter.unitsStyle = .abbreviated
+        let now = Date()
+
         var items: [FolderChildItem] = []
         items.reserveCapacity(min(urls.count, limit))
 
@@ -56,7 +54,7 @@ enum FolderBrowser {
             let isPackage = vals?.isPackage ?? false
             let isDir = (vals?.isDirectory ?? false) && !isPackage
             let size = vals?.fileSize ?? 0
-            let mod = vals?.contentModificationDate.map { dateFormatter.localizedString(for: $0, relativeTo: Date()) } ?? ""
+            let mod = vals?.contentModificationDate.map { dateFormatter.localizedString(for: $0, relativeTo: now) } ?? ""
 
             items.append(FolderChildItem(
                 url: url,

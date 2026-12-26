@@ -76,6 +76,7 @@ final class LauncherViewModel: ObservableObject {
     private let previewCache = NSCache<NSString, NSImage>()
     private var statsTimer: Timer?
     private var toastTask: Task<Void, Never>?
+    private var folderPreviewTask: Task<Void, Never>?
 
     init(
         core: CoreBridge,
@@ -163,6 +164,8 @@ final class LauncherViewModel: ObservableObject {
     }
 
     func exitFolderBrowserToMain() {
+        folderPreviewTask?.cancel()
+        folderPreviewTask = nil
         folderStack.removeAll()
         browsingFolderPath = nil
         browsingAllChildren = []
@@ -174,21 +177,76 @@ final class LauncherViewModel: ObservableObject {
     }
 
     func updateFolderPreviewIfNeeded() {
+        folderPreviewTask?.cancel()
+        folderPreviewTask = nil
+
         if browsingFolderPath != nil {
-            if let child = selectedBrowsingItem {
-                browsingPreview = FolderBrowser.preview(for: child)
-            } else {
-                browsingPreview = nil
-            }
             previewFolderChildren = []
+            guard let child = selectedBrowsingItem else {
+                browsingPreview = nil
+                return
+            }
+            let targetID = child.id
+            folderPreviewTask = Task.detached(priority: .userInitiated) {
+                let preview = FolderBrowser.preview(for: child)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.selectedBrowsingItem?.id == targetID else { return }
+                    self.browsingPreview = preview
+                }
+            }
             return
         }
 
         if let sel = selectedItem, sel.isFolder {
-            previewFolderChildren = FolderBrowser.listContents(of: sel.payload, limit: 150)
+            let targetPath = sel.payload
+            folderPreviewTask = Task.detached(priority: .userInitiated) {
+                let children = FolderBrowser.listContents(of: targetPath, limit: 150)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { [weak self] in
+                    guard let self, self.browsingFolderPath == nil, self.selectedItem?.payload == targetPath else { return }
+                    self.previewFolderChildren = children
+                }
+            }
         } else {
             previewFolderChildren = []
         }
+    }
+
+    private static func rasterizedIcon(forFile path: String, pointSize: CGFloat = 28) -> NSImage {
+        let src = NSWorkspace.shared.icon(forFile: path)
+        let px = Int(pointSize * 2) // Crisp @2x Retina bitmap (~12 KB vs multi-MB 1024px .icns reps)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: px,
+            pixelsHigh: px,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            src.size = NSSize(width: pointSize, height: pointSize)
+            return src
+        }
+        rep.size = NSSize(width: pointSize, height: pointSize)
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            ctx.imageInterpolation = .high
+            src.draw(
+                in: NSRect(x: 0, y: 0, width: pointSize, height: pointSize),
+                from: .zero,
+                operation: .copy,
+                fraction: 1.0
+            )
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let out = NSImage(size: NSSize(width: pointSize, height: pointSize))
+        out.addRepresentation(rep)
+        return out
     }
 
     func icon(forPath path: String) -> NSImage {
@@ -196,13 +254,14 @@ final class LauncherViewModel: ObservableObject {
         if let cached = iconCache.object(forKey: key) {
             return cached
         }
-        let img = NSWorkspace.shared.icon(forFile: path)
-        img.size = NSSize(width: 22, height: 22)
+        let img = Self.rasterizedIcon(forFile: path, pointSize: 28)
         iconCache.setObject(img, forKey: key)
         return img
     }
 
     func resetOnDismiss() {
+        folderPreviewTask?.cancel()
+        folderPreviewTask = nil
         previousApp = nil
         systemMonitor.stop()
         calendarManager.stopLiveTick()
@@ -516,14 +575,7 @@ final class LauncherViewModel: ObservableObject {
             return NSImage(systemSymbolName: "photo", accessibilityDescription: "Image") ?? NSImage()
         }
         if item.kind == "app" || item.kind == "file" {
-            let key = item.payload as NSString
-            if let cached = iconCache.object(forKey: key) {
-                return cached
-            }
-            let img = NSWorkspace.shared.icon(forFile: item.payload)
-            img.size = NSSize(width: 28, height: 28)
-            iconCache.setObject(img, forKey: key)
-            return img
+            return icon(forPath: item.payload)
         }
         let symbol: String
         switch item.kind {

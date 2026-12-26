@@ -411,7 +411,7 @@ struct SettingsRootView: View {
         case .calendar: CalendarSettingsBody(calendar: vm.calendarManager)
         case .calculator: calculatorBody
         case .clipboard: clipboardBody
-        case .dictation: dictationBody
+        case .dictation: DictationSettingsBody(dictation: vm.dictationManager)
         case .screenshots: screenshotsBody
         case .fileSearch: fileSearchBody
         case .quicklinks: quicklinksBody
@@ -808,64 +808,6 @@ struct SettingsRootView: View {
         }
     }
 
-    private var dictationBody: some View {
-        VStack(spacing: 14) {
-            SettingsCard {
-                SettingsRow(title: "Enable MyVoice (Right ⌘)", subtitle: "Tap Right Command once to record, tap again to transcribe, copy, and paste into the active input") {
-                    Toggle("", isOn: Binding(
-                        get: { vm.dictationManager.enabled },
-                        set: { vm.dictationManager.setEnabled($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                SettingsDivider()
-                SettingsRow(title: "Auto-paste after Copying", subtitle: "Paste transcribed text into the active app automatically (requires Accessibility)") {
-                    Toggle("", isOn: Binding(
-                        get: { vm.dictationManager.autoPaste },
-                        set: { vm.dictationManager.setAutoPaste($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                SettingsDivider()
-                SettingsRow(title: "Sound Effects", subtitle: "Play subtle start/stop chimes when recording") {
-                    Toggle("", isOn: Binding(
-                        get: { vm.dictationManager.soundEffects },
-                        set: { vm.dictationManager.setSoundEffects($0) }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                }
-                SettingsDivider()
-                SettingsRow(title: "Language", subtitle: "English (fastest) or automatic language detection") {
-                    HStack(spacing: 6) {
-                        DarkPillButton("English", active: vm.dictationManager.language == "en") {
-                            vm.dictationManager.setLanguage("en")
-                        }
-                        DarkPillButton("Auto", active: vm.dictationManager.language == "auto") {
-                            vm.dictationManager.setLanguage("auto")
-                        }
-                    }
-                }
-            }
-
-            SettingsCard {
-                SettingsRow(title: "Local Whisper Model", subtitle: vm.dictationManager.modelPath) {
-                    Text(vm.dictationManager.isReady ? "Ready" : "Missing")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(vm.dictationManager.isReady ? .green : .orange)
-                }
-                SettingsDivider()
-                SettingsRow(title: "Engine", subtitle: vm.dictationManager.whisperBinaryPath) {
-                    Text("Metal GPU")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
     private var screenshotsBody: some View {
         VStack(spacing: 14) {
             SettingsCard {
@@ -1200,6 +1142,152 @@ private struct DarkPillButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+    }
+}
+
+private struct DictationSettingsBody: View {
+    @ObservedObject var dictation: DictationManager
+    @State private var customVocabDraft: String = ""
+    @State private var ruleFromDraft: String = ""
+    @State private var ruleToDraft: String = ""
+
+    var body: some View {
+        VStack(spacing: 14) {
+            SettingsCard {
+                SettingsRow(title: "Enable MyVoice (Right ⌘)", subtitle: "Tap Right Command once to record with live streaming text, tap again to copy & paste into the active input") {
+                    Toggle("", isOn: Binding(
+                        get: { dictation.enabled },
+                        set: { dictation.setEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+                SettingsDivider()
+                SettingsRow(title: "Auto-paste after Copying", subtitle: "Paste transcribed text into the active app automatically (requires Accessibility)") {
+                    Toggle("", isOn: Binding(
+                        get: { dictation.autoPaste },
+                        set: { dictation.setAutoPaste($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+                SettingsDivider()
+                SettingsRow(title: "Sound Effects", subtitle: "Play subtle start/stop chimes when recording") {
+                    Toggle("", isOn: Binding(
+                        get: { dictation.soundEffects },
+                        set: { dictation.setSoundEffects($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+                SettingsDivider()
+                SettingsRow(title: "Language", subtitle: "English (fastest) or automatic language detection") {
+                    HStack(spacing: 6) {
+                        DarkPillButton("English", active: dictation.language == "en") {
+                            dictation.setLanguage("en")
+                        }
+                        DarkPillButton("Auto", active: dictation.language == "auto") {
+                            dictation.setLanguage("auto")
+                        }
+                    }
+                }
+            }
+
+            SettingsCard {
+                SettingsRow(
+                    title: "Software Engineering Vocabulary & Auto-Casing",
+                    subtitle: "Biases Whisper and auto-corrects ~200+ dev terms & mishearings (TypeScript, SwiftUI, PostgreSQL, kubectl, SQLite, GraphQL, vibe-coded)"
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { dictation.devVocabulary },
+                        set: { dictation.setDevVocabulary($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+                SettingsDivider()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Custom Dictionary")
+                                .font(.system(size: 13.5))
+                            Text("Comma-separated project names, tools, and jargon to recognize accurately")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary.opacity(0.78))
+                        }
+                        Spacer()
+                        DarkPillButton("Save") {
+                            dictation.setCustomVocabulary(customVocabDraft)
+                        }
+                    }
+                    TextField("e.g. Mycast, Ghostty, Remotion, Supabase, Drizzle", text: $customVocabDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .onSubmit {
+                            dictation.setCustomVocabulary(customVocabDraft)
+                        }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+            }
+
+            SettingsCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Custom Word Replacements")
+                        .font(.system(size: 13.5))
+                    Text("Automatically replace misheard phrases after transcription (runs in <0.2ms on live & final text)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary.opacity(0.78))
+                    HStack(spacing: 8) {
+                        TextField("Misheard (e.g. anti gravity)", text: $ruleFromDraft)
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                        TextField("Replace with (e.g. Antigravity)", text: $ruleToDraft)
+                        DarkPillButton("Add") {
+                            dictation.addReplacementRule(from: ruleFromDraft, to: ruleToDraft)
+                            ruleFromDraft = ""
+                            ruleToDraft = ""
+                        }
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+
+                ForEach(dictation.customReplacements) { rule in
+                    SettingsDivider()
+                    SettingsRow(title: "\(rule.from)  →  \(rule.to)") {
+                        Button {
+                            dictation.removeReplacementRule(id: rule.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            SettingsCard {
+                SettingsRow(title: "Warm Metal Server", subtitle: dictation.whisperServerBinaryPath) {
+                    Text(dictation.serverReady ? "Warm · Metal GPU" : (dictation.enabled && dictation.isReady ? "Warming…" : "Stopped"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(dictation.serverReady ? .green : .secondary)
+                }
+                SettingsDivider()
+                SettingsRow(title: "Local Whisper Model", subtitle: dictation.modelPath) {
+                    Text(dictation.isReady ? "Ready" : "Missing")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(dictation.isReady ? .green : .orange)
+                }
+            }
+        }
+        .onAppear {
+            customVocabDraft = dictation.customVocabulary
+        }
     }
 }
 
