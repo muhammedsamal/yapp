@@ -182,10 +182,29 @@ pub fn scan_user_files() -> Vec<FileEntry> {
     }
 
     // Dynamically discover all non-hidden directories & files directly inside `$HOME`
-    // (skipping `Library` and `.app` bundles), deduplicating case-insensitively on APFS.
+    // (skipping `Library`, `.app` bundles, and Apple media folders whose contents trigger
+    // Music / TV / Photos TCC prompts on first launch), deduplicating case-insensitively on APFS.
     let mut seen_roots = HashSet::new();
     let mut roots: Vec<PathBuf> = Vec::new();
-    let home_skip: &[&str] = &["Library", "Applications", "Public"];
+    let home_skip: &[&str] = &["Library", "Applications", "Public", "Music", "Movies", "Pictures"];
+
+    // Add Apple media folders & iCloud Drive as top-level shortcuts without walking inside them
+    // (avoids triggering Apple Music, Apple TV, Photos, and iCloud container TCC dialogs).
+    let shortcut_only: &[(&str, PathBuf)] = &[
+        ("Pictures", home_path.join("Pictures")),
+        ("Movies", home_path.join("Movies")),
+        ("Music", home_path.join("Music")),
+        ("iCloud Drive", home_path.join("Library/Mobile Documents/com~apple~CloudDocs")),
+    ];
+    for (label, p) in shortcut_only {
+        if p.is_dir() {
+            all.push(FileEntry::from_path(
+                p.to_string_lossy().into_owned(),
+                true,
+                Some(label),
+            ));
+        }
+    }
 
     if let Ok(entries) = fs::read_dir(&home_path) {
         for entry in entries.flatten() {
@@ -215,20 +234,10 @@ pub fn scan_user_files() -> Vec<FileEntry> {
         }
     }
 
-    // Also include iCloud Drive explicitly (lives under ~/Library/Mobile Documents).
-    let icloud = home_path.join("Library/Mobile Documents/com~apple~CloudDocs");
-    if icloud.is_dir() {
-        let canon = fs::canonicalize(&icloud).unwrap_or(icloud);
-        if seen_roots.insert(canon.clone()) {
-            roots.push(canon);
-        }
-    }
-
     for r in &roots {
         if let Some(fname) = r.file_name().and_then(|n| n.to_str()) {
-            let custom = if fname == "com~apple~CloudDocs" { Some("iCloud Drive") } else { None };
             let path_str = r.to_string_lossy().into_owned();
-            all.push(FileEntry::from_path(path_str, true, custom));
+            all.push(FileEntry::from_path(path_str, true, Some(fname)));
         }
     }
 
@@ -292,7 +301,19 @@ fn walk_dir(
             continue;
         }
         let is_dir = ft.is_dir();
-        if is_dir && (SKIP_DIRS.contains(&fname) || fname.ends_with(".app") || fname.ends_with(".xcodeproj") || fname.ends_with(".xcworkspace") || fname.ends_with(".bundle") || fname.ends_with(".framework")) {
+        if is_dir && (SKIP_DIRS.contains(&fname)
+            || fname.ends_with(".app")
+            || fname.ends_with(".xcodeproj")
+            || fname.ends_with(".xcworkspace")
+            || fname.ends_with(".bundle")
+            || fname.ends_with(".framework")
+            || fname.ends_with(".photoslibrary")
+            || fname.ends_with(".photolibrary")
+            || fname.ends_with(".musiclibrary")
+            || fname.ends_with(".tvlibrary")
+            || fname.ends_with(".imovielibrary")
+            || fname.ends_with(".fcpbundle"))
+        {
             continue;
         }
 
