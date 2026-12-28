@@ -79,7 +79,16 @@ struct LauncherView: View {
             }
         }
         .frame(width: 750, height: 474)
-        .background(vm.glassStyle == .clear ? GlassPalette.clearScrim : Color.clear)
+        .background {
+            if vm.glassStyle == .clear {
+                ZStack {
+                    Rectangle()
+                        .fill(.ultraThinMaterial)
+                        .opacity(0.55)
+                    GlassPalette.clearScrim
+                }
+            }
+        }
         .animation(.spring(response: 0.18, dampingFraction: 0.88), value: vm.showActionsMenu)
         .overlay(alignment: .bottom) {
             if let toast = vm.toastMessage {

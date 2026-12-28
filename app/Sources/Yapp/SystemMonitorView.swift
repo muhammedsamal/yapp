@@ -65,12 +65,12 @@ enum GlassPalette {
     }
 
     static let selectionFill = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.18),
-        light: NSColor.black.withAlphaComponent(0.12)
+        dark: NSColor.white.withAlphaComponent(0.22),
+        light: NSColor.black.withAlphaComponent(0.14)
     )
     static let clearScrim = dynamic(
-        dark: NSColor.black.withAlphaComponent(0.28),
-        light: NSColor.white.withAlphaComponent(0.32)
+        dark: NSColor.black.withAlphaComponent(0.56),
+        light: NSColor.white.withAlphaComponent(0.62)
     )
     static let hoverFill = dynamic(
         dark: NSColor.white.withAlphaComponent(0.065),
