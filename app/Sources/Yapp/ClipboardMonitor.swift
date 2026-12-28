@@ -40,7 +40,7 @@ final class ClipboardMonitor {
             in: .userDomainMask
         ).first!
         self.imagesDir = appSupport
-            .appendingPathComponent("Mycast", isDirectory: true)
+            .appendingPathComponent("Yapp", isDirectory: true)
             .appendingPathComponent("clipboard_images", isDirectory: true)
         try? FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: imagesDir.path)
@@ -199,7 +199,7 @@ final class ClipboardMonitor {
         if let rep = NSBitmapImageRep(data: pngData) {
             dims = "\(rep.pixelsWide)×\(rep.pixelsHigh)"
         }
-        let marker = "__MYCAST_IMG__|\(fileURL.path)|\(dims)"
+        let marker = "__YAPP_IMG__|\(fileURL.path)|\(dims)"
         core.addClipboard(content: marker, sourceApp: sourceApp)
     }
 

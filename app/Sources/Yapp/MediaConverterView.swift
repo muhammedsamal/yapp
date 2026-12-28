@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Native Liquid Glass Media Converter view inside Mycast (inspired by leandro.maia/media-converter).
+/// Native Liquid Glass Media Converter view inside Yapp (inspired by leandro.maia/media-converter).
 struct MediaConverterView: View {
     @ObservedObject var converter: MediaConverter
     var onBack: () -> Void

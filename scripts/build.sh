@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_BUNDLE="$ROOT_DIR/build/Mycast.app"
+APP_BUNDLE="$ROOT_DIR/build/Yapp.app"
 
 echo "==> [1/3] Building Rust core (release)..."
 cargo build --release --manifest-path "$ROOT_DIR/core/Cargo.toml"
@@ -10,12 +10,12 @@ cargo build --release --manifest-path "$ROOT_DIR/core/Cargo.toml"
 echo "==> [2/3] Building SwiftUI + AppKit app (release)..."
 swift build --disable-sandbox -c release --package-path "$ROOT_DIR"
 
-BIN_PATH="$(swift build --disable-sandbox -c release --package-path "$ROOT_DIR" --show-bin-path)/Mycast"
+BIN_PATH="$(swift build --disable-sandbox -c release --package-path "$ROOT_DIR" --show-bin-path)/Yapp"
 
 echo "==> [3/3] Packaging $APP_BUNDLE..."
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
-cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/Mycast"
+cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/Yapp"
 if [ -f "$ROOT_DIR/app/Resources/AppIcon.icns" ]; then
     cp "$ROOT_DIR/app/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 fi
@@ -28,15 +28,15 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>Mycast</string>
+    <string>Yapp</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>dev.mycast.app</string>
+    <string>dev.yapp.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Mycast</string>
+    <string>Yapp</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -50,24 +50,26 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << 'EOF'
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Mycast uses the microphone for offline local Whisper dictation.</string>
+    <string>Yapp uses the microphone for real-time voice dictation.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Mycast reads your upcoming calendar events to show your next meeting at the top of the launcher.</string>
+    <string>Yapp reads your upcoming calendar events to show your next meeting at the top of the launcher.</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>Mycast reads your upcoming calendar events to show your next meeting at the top of the launcher.</string>
+    <string>Yapp reads your upcoming calendar events to show your next meeting at the top of the launcher.</string>
 </dict>
 </plist>
 EOF
 
-SIGN_ID="-"
-if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Mycast Dev"'; then
-    SIGN_ID="Mycast Dev"
-elif APPLE_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1)" && [ -n "$APPLE_ID" ]; then
-    SIGN_ID="$APPLE_ID"
+SIGN_ID="${SIGN_IDENTITY:--}"
+if [ "$SIGN_ID" = "-" ]; then
+    if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Yapp Dev"'; then
+        SIGN_ID="Yapp Dev"
+    elif APPLE_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1)" && [ -n "$APPLE_ID" ]; then
+        SIGN_ID="$APPLE_ID"
+    fi
 fi
 
 echo "==> Signing with identity: $SIGN_ID"
 codesign --force --deep --sign "$SIGN_ID" "$APP_BUNDLE" 2>/dev/null || true
 
 echo "==> Built: $APP_BUNDLE"
-ls -lh "$APP_BUNDLE/Contents/MacOS/Mycast"
+ls -lh "$APP_BUNDLE/Contents/MacOS/Yapp"

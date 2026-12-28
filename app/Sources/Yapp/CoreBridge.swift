@@ -1,4 +1,4 @@
-import CMycastCore
+import CYappCore
 import Foundation
 
 enum SearchMode: UInt32, CaseIterable, Identifiable {
@@ -164,134 +164,134 @@ final class CoreBridge {
             for: .applicationSupportDirectory,
             in: .userDomainMask
         ).first!
-        let dir = appSupport.appendingPathComponent("Mycast", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("Yapp", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let dbPath = dir.appendingPathComponent("mycast.db").path
+        let dbPath = dir.appendingPathComponent("yapp.db").path
 
-        guard let ptr = mycast_engine_new(dbPath) else {
-            fatalError("Failed to initialize Mycast Rust engine at \(dbPath)")
+        guard let ptr = yapp_engine_new(dbPath) else {
+            fatalError("Failed to initialize Yapp Rust engine at \(dbPath)")
         }
         self.engine = ptr
     }
 
     deinit {
-        mycast_engine_free(engine)
+        yapp_engine_free(engine)
     }
 
     func startIndexing() {
-        mycast_start_indexing(engine)
+        yapp_start_indexing(engine)
     }
 
     func refreshApps() {
-        mycast_refresh_apps(engine)
+        yapp_refresh_apps(engine)
     }
 
     func setRunningApps(_ paths: [String]) {
-        mycast_set_running_apps(engine, paths.joined(separator: "\n"))
+        yapp_set_running_apps(engine, paths.joined(separator: "\n"))
     }
 
     func search(query: String, mode: SearchMode = .all, limit: UInt32 = 30) -> SearchResponse {
-        guard let cstr = mycast_search(engine, query, mode.rawValue, limit) else {
+        guard let cstr = yapp_search(engine, query, mode.rawValue, limit) else {
             return SearchResponse(queryUs: 0, calc: nil, items: [])
         }
-        defer { mycast_free_string(cstr) }
+        defer { yapp_free_string(cstr) }
         let data = Data(String(cString: cstr).utf8)
         return (try? decoder.decode(SearchResponse.self, from: data))
             ?? SearchResponse(queryUs: 0, calc: nil, items: [])
     }
 
     func stats() -> EngineStats {
-        guard let cstr = mycast_stats(engine) else { return .empty }
-        defer { mycast_free_string(cstr) }
+        guard let cstr = yapp_stats(engine) else { return .empty }
+        defer { yapp_free_string(cstr) }
         let data = Data(String(cString: cstr).utf8)
         return (try? decoder.decode(EngineStats.self, from: data)) ?? .empty
     }
 
     func recordUse(itemKey: String) {
-        mycast_record_use(engine, itemKey)
+        yapp_record_use(engine, itemKey)
     }
 
     @discardableResult
     func addClipboard(content: String, sourceApp: String) -> Int64 {
-        mycast_add_clipboard(engine, content, sourceApp)
+        yapp_add_clipboard(engine, content, sourceApp)
     }
 
     @discardableResult
     func toggleClipboardPin(id: Int64) -> Bool {
-        mycast_toggle_clipboard_pin(engine, id)
+        yapp_toggle_clipboard_pin(engine, id)
     }
 
     @discardableResult
     func deleteClipboard(id: Int64) -> Bool {
-        mycast_delete_clipboard(engine, id)
+        yapp_delete_clipboard(engine, id)
     }
 
     @discardableResult
     func clearClipboard(keepPinned: Bool = true) -> Bool {
-        mycast_clear_clipboard(engine, keepPinned)
+        yapp_clear_clipboard(engine, keepPinned)
     }
 
     func listSnippets() -> [SnippetModel] {
-        guard let cstr = mycast_list_snippets(engine) else { return [] }
-        defer { mycast_free_string(cstr) }
+        guard let cstr = yapp_list_snippets(engine) else { return [] }
+        defer { yapp_free_string(cstr) }
         let data = Data(String(cString: cstr).utf8)
         return (try? decoder.decode([SnippetModel].self, from: data)) ?? []
     }
 
     @discardableResult
     func upsertSnippet(id: Int64 = 0, name: String, keyword: String, content: String) -> Int64 {
-        mycast_upsert_snippet(engine, id, name, keyword, content)
+        yapp_upsert_snippet(engine, id, name, keyword, content)
     }
 
     @discardableResult
     func deleteSnippet(id: Int64) -> Bool {
-        mycast_delete_snippet(engine, id)
+        yapp_delete_snippet(engine, id)
     }
 
     func matchSnippetSuffix(buffer: String, clipboard: String) -> SnippetMatch? {
-        guard let cstr = mycast_match_snippet_suffix(engine, buffer, clipboard) else { return nil }
-        defer { mycast_free_string(cstr) }
+        guard let cstr = yapp_match_snippet_suffix(engine, buffer, clipboard) else { return nil }
+        defer { yapp_free_string(cstr) }
         let data = Data(String(cString: cstr).utf8)
         return try? decoder.decode(SnippetMatch.self, from: data)
     }
 
     func expandSnippet(content: String, clipboard: String) -> String {
-        guard let cstr = mycast_expand_snippet(content, clipboard) else { return content }
-        defer { mycast_free_string(cstr) }
+        guard let cstr = yapp_expand_snippet(content, clipboard) else { return content }
+        defer { yapp_free_string(cstr) }
         return String(cString: cstr)
     }
 
     func listQuicklinks() -> [QuicklinkModel] {
-        guard let cstr = mycast_list_quicklinks(engine) else { return [] }
-        defer { mycast_free_string(cstr) }
+        guard let cstr = yapp_list_quicklinks(engine) else { return [] }
+        defer { yapp_free_string(cstr) }
         let data = Data(String(cString: cstr).utf8)
         return (try? decoder.decode([QuicklinkModel].self, from: data)) ?? []
     }
 
     @discardableResult
     func upsertQuicklink(id: Int64 = 0, name: String, keyword: String, urlTemplate: String) -> Int64 {
-        mycast_upsert_quicklink(engine, id, name, keyword, urlTemplate)
+        yapp_upsert_quicklink(engine, id, name, keyword, urlTemplate)
     }
 
     @discardableResult
     func deleteQuicklink(id: Int64) -> Bool {
-        mycast_delete_quicklink(engine, id)
+        yapp_delete_quicklink(engine, id)
     }
 
     func listCommandBindings() -> [CommandBindingModel] {
-        guard let cstr = mycast_list_command_bindings(engine) else { return [] }
-        defer { mycast_free_string(cstr) }
+        guard let cstr = yapp_list_command_bindings(engine) else { return [] }
+        defer { yapp_free_string(cstr) }
         let data = Data(String(cString: cstr).utf8)
         return (try? decoder.decode([CommandBindingModel].self, from: data)) ?? []
     }
 
     @discardableResult
     func upsertCommandBinding(targetId: String, label: String, alias: String, hotkey: String) -> Bool {
-        mycast_upsert_command_binding(engine, targetId, label, alias, hotkey)
+        yapp_upsert_command_binding(engine, targetId, label, alias, hotkey)
     }
 
     @discardableResult
     func deleteCommandBinding(targetId: String) -> Bool {
-        mycast_delete_command_binding(engine, targetId)
+        yapp_delete_command_binding(engine, targetId)
     }
 }

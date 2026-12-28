@@ -269,13 +269,13 @@ impl Storage {
         // Clean up disk PNG files for unpinned image clips that will be trimmed beyond 500
         if let Ok(mut old_imgs) = conn.prepare(
             "SELECT content FROM clipboard_history
-             WHERE pinned = 0 AND content LIKE '__MYCAST_IMG__|%' AND id NOT IN (
+             WHERE pinned = 0 AND content LIKE '__YAPP_IMG__|%' AND id NOT IN (
                  SELECT id FROM clipboard_history WHERE pinned = 0 ORDER BY created_at DESC LIMIT 500
              )",
         ) {
             while let Ok(true) = old_imgs.step_row() {
                 let content = old_imgs.col_str(0);
-                if let Some(rest) = content.strip_prefix("__MYCAST_IMG__|") {
+                if let Some(rest) = content.strip_prefix("__YAPP_IMG__|") {
                     if let Some(path) = rest.split('|').next() {
                         let _ = std::fs::remove_file(path);
                     }
@@ -315,14 +315,14 @@ impl Storage {
     pub fn clear_clipboard(&self, keep_pinned: bool) -> Result<bool, String> {
         let conn = self.conn.lock().map_err(|_| "lock poisoned")?;
         let sel_sql = if keep_pinned {
-            "SELECT content FROM clipboard_history WHERE pinned = 0 AND content LIKE '__MYCAST_IMG__|%'"
+            "SELECT content FROM clipboard_history WHERE pinned = 0 AND content LIKE '__YAPP_IMG__|%'"
         } else {
-            "SELECT content FROM clipboard_history WHERE content LIKE '__MYCAST_IMG__|%'"
+            "SELECT content FROM clipboard_history WHERE content LIKE '__YAPP_IMG__|%'"
         };
         if let Ok(mut stmt) = conn.prepare(sel_sql) {
             while let Ok(true) = stmt.step_row() {
                 let content = stmt.col_str(0);
-                if let Some(rest) = content.strip_prefix("__MYCAST_IMG__|") {
+                if let Some(rest) = content.strip_prefix("__YAPP_IMG__|") {
                     if let Some(path) = rest.split('|').next() {
                         let _ = std::fs::remove_file(path);
                     }

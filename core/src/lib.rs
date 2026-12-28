@@ -1,4 +1,4 @@
-//! Mycast Core: ultra-fast Rust search, indexing, calculator, snippets, quicklinks & SQLite storage.
+//! Yapp Core: ultra-fast Rust search, indexing, calculator, snippets, quicklinks & SQLite storage.
 #![allow(clippy::missing_safety_doc)]
 
 pub mod calc;
@@ -121,7 +121,7 @@ struct SearchItem {
     meta: String,
 }
 
-pub struct MycastEngine {
+pub struct YappEngine {
     storage: Storage,
     home_dir: String,
     apps: Arc<RwLock<Vec<AppEntry>>>,
@@ -135,7 +135,7 @@ pub struct MycastEngine {
     indexing: Arc<AtomicBool>,
 }
 
-impl MycastEngine {
+impl YappEngine {
     pub fn new(db_path: &str) -> Result<Self, String> {
         let storage = Storage::open(db_path)?;
         let home_dir = std::env::var("HOME").unwrap_or_default();
@@ -480,7 +480,7 @@ impl MycastEngine {
         let Ok(items) = self.clipboard.read() else { return };
 
         let build_item = |item: &ClipboardEntry, score: i32, matches: Vec<usize>| -> SearchItem {
-            let (is_img, preview, payload) = if let Some(rest) = item.content.strip_prefix("__MYCAST_IMG__|") {
+            let (is_img, preview, payload) = if let Some(rest) = item.content.strip_prefix("__YAPP_IMG__|") {
                 let mut parts = rest.splitn(2, '|');
                 let path = parts.next().unwrap_or("").to_string();
                 let dims = parts.next().unwrap_or("");
@@ -533,7 +533,7 @@ impl MycastEngine {
         // Score borrowed slices first; clone large clipboard payloads only for top `cap` winners.
         let mut hits: Vec<(i32, usize, Vec<usize>)> = Vec::with_capacity(cap.min(items.len()));
         for (idx, item) in items.iter().enumerate() {
-            let (sub_pos, fuzzy) = if let Some(rest) = item.content.strip_prefix("__MYCAST_IMG__|") {
+            let (sub_pos, fuzzy) = if let Some(rest) = item.content.strip_prefix("__YAPP_IMG__|") {
                 let mut parts = rest.splitn(2, '|');
                 let _path = parts.next();
                 let dims = parts.next().unwrap_or("");
@@ -1174,45 +1174,45 @@ fn string_to_c(s: String) -> *mut c_char {
 }
 
 #[no_mangle]
-pub extern "C" fn mycast_engine_new(db_path: *const c_char) -> *mut MycastEngine {
+pub extern "C" fn yapp_engine_new(db_path: *const c_char) -> *mut YappEngine {
     let path = c_to_str(db_path);
-    match MycastEngine::new(path) {
+    match YappEngine::new(path) {
         Ok(engine) => Box::into_raw(Box::new(engine)),
         Err(_) => std::ptr::null_mut(),
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_engine_free(engine: *mut MycastEngine) {
+pub unsafe extern "C" fn yapp_engine_free(engine: *mut YappEngine) {
     if !engine.is_null() {
         unsafe { drop(Box::from_raw(engine)); }
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_free_string(ptr: *mut c_char) {
+pub unsafe extern "C" fn yapp_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         unsafe { drop(CString::from_raw(ptr)); }
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_start_indexing(engine: *mut MycastEngine) {
+pub unsafe extern "C" fn yapp_start_indexing(engine: *mut YappEngine) {
     if let Some(eng) = unsafe { engine.as_ref() } {
         eng.start_indexing();
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_refresh_apps(engine: *mut MycastEngine) {
+pub unsafe extern "C" fn yapp_refresh_apps(engine: *mut YappEngine) {
     if let Some(eng) = unsafe { engine.as_ref() } {
         eng.refresh_apps();
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_set_running_apps(
-    engine: *const MycastEngine,
+pub unsafe extern "C" fn yapp_set_running_apps(
+    engine: *const YappEngine,
     paths_newline_sep: *const c_char,
 ) {
     if let Some(eng) = unsafe { engine.as_ref() } {
@@ -1221,8 +1221,8 @@ pub unsafe extern "C" fn mycast_set_running_apps(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_search(
-    engine: *const MycastEngine,
+pub unsafe extern "C" fn yapp_search(
+    engine: *const YappEngine,
     query: *const c_char,
     mode: u32,
     limit: u32,
@@ -1234,7 +1234,7 @@ pub unsafe extern "C" fn mycast_search(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_stats(engine: *const MycastEngine) -> *mut c_char {
+pub unsafe extern "C" fn yapp_stats(engine: *const YappEngine) -> *mut c_char {
     let Some(eng) = (unsafe { engine.as_ref() }) else {
         return string_to_c("{}".to_string());
     };
@@ -1242,15 +1242,15 @@ pub unsafe extern "C" fn mycast_stats(engine: *const MycastEngine) -> *mut c_cha
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_record_use(engine: *const MycastEngine, item_key: *const c_char) {
+pub unsafe extern "C" fn yapp_record_use(engine: *const YappEngine, item_key: *const c_char) {
     if let Some(eng) = unsafe { engine.as_ref() } {
         eng.record_use(c_to_str(item_key));
     }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_add_clipboard(
-    engine: *const MycastEngine,
+pub unsafe extern "C" fn yapp_add_clipboard(
+    engine: *const YappEngine,
     content: *const c_char,
     source_app: *const c_char,
 ) -> i64 {
@@ -1259,25 +1259,25 @@ pub unsafe extern "C" fn mycast_add_clipboard(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_toggle_clipboard_pin(engine: *const MycastEngine, id: i64) -> bool {
+pub unsafe extern "C" fn yapp_toggle_clipboard_pin(engine: *const YappEngine, id: i64) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.toggle_clipboard_pin(id)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_delete_clipboard(engine: *const MycastEngine, id: i64) -> bool {
+pub unsafe extern "C" fn yapp_delete_clipboard(engine: *const YappEngine, id: i64) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.delete_clipboard(id)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_clear_clipboard(engine: *const MycastEngine, keep_pinned: bool) -> bool {
+pub unsafe extern "C" fn yapp_clear_clipboard(engine: *const YappEngine, keep_pinned: bool) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.clear_clipboard(keep_pinned)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_list_snippets(engine: *const MycastEngine) -> *mut c_char {
+pub unsafe extern "C" fn yapp_list_snippets(engine: *const YappEngine) -> *mut c_char {
     let Some(eng) = (unsafe { engine.as_ref() }) else {
         return string_to_c("[]".to_string());
     };
@@ -1285,8 +1285,8 @@ pub unsafe extern "C" fn mycast_list_snippets(engine: *const MycastEngine) -> *m
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_upsert_snippet(
-    engine: *const MycastEngine,
+pub unsafe extern "C" fn yapp_upsert_snippet(
+    engine: *const YappEngine,
     id: i64,
     name: *const c_char,
     keyword: *const c_char,
@@ -1297,14 +1297,14 @@ pub unsafe extern "C" fn mycast_upsert_snippet(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_delete_snippet(engine: *const MycastEngine, id: i64) -> bool {
+pub unsafe extern "C" fn yapp_delete_snippet(engine: *const YappEngine, id: i64) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.delete_snippet(id)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_match_snippet_suffix(
-    engine: *const MycastEngine,
+pub unsafe extern "C" fn yapp_match_snippet_suffix(
+    engine: *const YappEngine,
     buffer: *const c_char,
     clipboard_text: *const c_char,
 ) -> *mut c_char {
@@ -1316,7 +1316,7 @@ pub unsafe extern "C" fn mycast_match_snippet_suffix(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_expand_snippet(
+pub unsafe extern "C" fn yapp_expand_snippet(
     content: *const c_char,
     clipboard_text: *const c_char,
 ) -> *mut c_char {
@@ -1324,7 +1324,7 @@ pub unsafe extern "C" fn mycast_expand_snippet(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_list_quicklinks(engine: *const MycastEngine) -> *mut c_char {
+pub unsafe extern "C" fn yapp_list_quicklinks(engine: *const YappEngine) -> *mut c_char {
     let Some(eng) = (unsafe { engine.as_ref() }) else {
         return string_to_c("[]".to_string());
     };
@@ -1332,8 +1332,8 @@ pub unsafe extern "C" fn mycast_list_quicklinks(engine: *const MycastEngine) -> 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_upsert_quicklink(
-    engine: *const MycastEngine,
+pub unsafe extern "C" fn yapp_upsert_quicklink(
+    engine: *const YappEngine,
     id: i64,
     name: *const c_char,
     keyword: *const c_char,
@@ -1344,13 +1344,13 @@ pub unsafe extern "C" fn mycast_upsert_quicklink(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_delete_quicklink(engine: *const MycastEngine, id: i64) -> bool {
+pub unsafe extern "C" fn yapp_delete_quicklink(engine: *const YappEngine, id: i64) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
     eng.delete_quicklink(id)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_list_command_bindings(engine: *const MycastEngine) -> *mut c_char {
+pub unsafe extern "C" fn yapp_list_command_bindings(engine: *const YappEngine) -> *mut c_char {
     let Some(eng) = (unsafe { engine.as_ref() }) else {
         return string_to_c("[]".to_string());
     };
@@ -1358,8 +1358,8 @@ pub unsafe extern "C" fn mycast_list_command_bindings(engine: *const MycastEngin
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_upsert_command_binding(
-    engine: *const MycastEngine,
+pub unsafe extern "C" fn yapp_upsert_command_binding(
+    engine: *const YappEngine,
     target_id: *const c_char,
     label: *const c_char,
     alias: *const c_char,
@@ -1375,8 +1375,8 @@ pub unsafe extern "C" fn mycast_upsert_command_binding(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mycast_delete_command_binding(
-    engine: *const MycastEngine,
+pub unsafe extern "C" fn yapp_delete_command_binding(
+    engine: *const YappEngine,
     target_id: *const c_char,
 ) -> bool {
     let Some(eng) = (unsafe { engine.as_ref() }) else { return false };
@@ -1389,9 +1389,9 @@ mod tests {
 
     #[test]
     fn end_to_end_engine_flow() {
-        let db = format!("/tmp/mycast_test_{}.db", std::process::id());
+        let db = format!("/tmp/yapp_test_{}.db", std::process::id());
         let _ = std::fs::remove_file(&db);
-        let eng = MycastEngine::new(&db).expect("engine init");
+        let eng = YappEngine::new(&db).expect("engine init");
 
         // Clipboard add + search
         let cid = eng.add_clipboard("hello rust launcher", "Terminal");
@@ -1400,8 +1400,8 @@ mod tests {
         assert!(clip_json.contains("hello rust launcher"));
 
         // Quicklink trigger
-        let ql_json = eng.search_json("gh mycast", 0, 10);
-        assert!(ql_json.contains("https://github.com/search?q=mycast"));
+        let ql_json = eng.search_json("gh yapp", 0, 10);
+        assert!(ql_json.contains("https://github.com/search?q=yapp"));
 
         // Calculator
         let calc_json = eng.search_json("100 km to mi", 0, 10);

@@ -8,26 +8,26 @@ let packageDir = URL(fileURLWithPath: #filePath)
 let rustLibDir = "\(packageDir)/core/target/release"
 
 let package = Package(
-    name: "Mycast",
+    name: "Yapp",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "Mycast", targets: ["Mycast"])
+        .executable(name: "Yapp", targets: ["Yapp"])
     ],
     targets: [
         .systemLibrary(
-            name: "CMycastCore",
+            name: "CYappCore",
             path: "core/include"
         ),
         .executableTarget(
-            name: "Mycast",
-            dependencies: ["CMycastCore"],
-            path: "app/Sources/Mycast",
+            name: "Yapp",
+            dependencies: ["CYappCore"],
+            path: "app/Sources/Yapp",
             linkerSettings: [
                 .unsafeFlags([
                     "-L\(rustLibDir)",
-                    "-lmycast_core",
+                    "-lyapp_core",
                     "-lsqlite3"
                 ]),
                 .linkedFramework("AppKit"),

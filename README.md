@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="app/Resources/AppIcon.png" width="110" alt="Mycast App Icon" />
+  <img src="app/Resources/AppIcon.png" width="110" alt="Yapp App Icon" />
 </p>
 
-# Mycast
+# Yapp
 
 Local-first native macOS launcher & productivity suite — **zero-dependency Rust core** + **SwiftUI / AppKit Liquid Glass UI**. Zero telemetry, zero accounts.
 
@@ -19,11 +19,11 @@ Local-first native macOS launcher & productivity suite — **zero-dependency Rus
 
 ### Prebuilt (Apple Silicon)
 
-Download **`Mycast-v0.1.0-arm64.zip`** from [Releases](https://github.com/muhammedsamal/mycast/releases/latest), drag `Mycast.app` to `/Applications/`, then clear Gatekeeper quarantine once (not notarized):
+Download **`Yapp-v0.1.0-arm64.zip`** from [Releases](https://github.com/muhammedsamal/yapp/releases/latest), drag `Yapp.app` to `/Applications/`, then clear Gatekeeper quarantine once (not notarized):
 
 ```bash
-xattr -cr /Applications/Mycast.app
-open /Applications/Mycast.app
+xattr -cr /Applications/Yapp.app
+open /Applications/Yapp.app
 ```
 
 ### Build from Source
@@ -32,13 +32,13 @@ Requires macOS 14+ (26+ for Liquid Glass), Rust (`cargo`), and Xcode CLT (`swift
 
 ```bash
 ./scripts/build.sh
-cp -R build/Mycast.app /Applications/Mycast.app
-open /Applications/Mycast.app
+cp -R build/Yapp.app /Applications/Yapp.app
+open /Applications/Yapp.app
 ```
 
 ## Privacy
 
-Zero telemetry or analytics. All data (clipboard, snippets, quicklinks, frecency, dictation log) stays in `0600` local SQLite files under `~/Library/Application Support/Mycast/`.
+Zero telemetry or analytics. All data (clipboard, snippets, quicklinks, frecency, dictation log) stays in `0600` local SQLite files under `~/Library/Application Support/Yapp/`.
 
 - **Accessibility** — window tiling, snippet expansion, and `⌘V` auto-paste (local only).
 - **Screen Recording** — screenshots, OCR, and recordings (local clipboard + `~/Documents/Screenshots`).

@@ -16,18 +16,18 @@ struct DictationInteractionRecord: Codable, Sendable {
 }
 
 /// Lightweight local SQLite WAL log of every MyVoice dictation interaction
-/// (`~/Library/Application Support/Mycast/dictation_history.db`) with one-click JSONL export.
+/// (`~/Library/Application Support/Yapp/dictation_history.db`) with one-click JSONL export.
 final class DictationHistoryStore: @unchecked Sendable {
     static let appSupportDir: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return base.appendingPathComponent("Mycast", isDirectory: true)
+        return base.appendingPathComponent("Yapp", isDirectory: true)
     }()
 
     static let databaseURL: URL = appSupportDir.appendingPathComponent("dictation_history.db")
     static let recordingsDir: URL = appSupportDir.appendingPathComponent("recordings", isDirectory: true)
 
-    private let queue = DispatchQueue(label: "dev.mycast.dictation-history", qos: .utility)
+    private let queue = DispatchQueue(label: "dev.yapp.dictation-history", qos: .utility)
     private var db: OpaquePointer?
 
     init() {
@@ -137,7 +137,7 @@ final class DictationHistoryStore: @unchecked Sendable {
     func exportJSONL(to destination: URL, completion: @escaping @Sendable (Result<Int, NSError>) -> Void) {
         queue.async { [weak self] in
             guard let self, let db = self.db else {
-                completion(.failure(NSError(domain: "MycastHistory", code: 1, userInfo: [
+                completion(.failure(NSError(domain: "YappHistory", code: 1, userInfo: [
                     NSLocalizedDescriptionKey: "History database unavailable"
                 ])))
                 return
@@ -151,7 +151,7 @@ final class DictationHistoryStore: @unchecked Sendable {
             """
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-                completion(.failure(NSError(domain: "MycastHistory", code: 2, userInfo: [
+                completion(.failure(NSError(domain: "YappHistory", code: 2, userInfo: [
                     NSLocalizedDescriptionKey: "Failed to query dictation history"
                 ])))
                 return
@@ -199,7 +199,7 @@ final class DictationHistoryStore: @unchecked Sendable {
         }
     }
 
-    /// Moves a temporary recording `.wav` into `~/Library/Application Support/Mycast/recordings/`.
+    /// Moves a temporary recording `.wav` into `~/Library/Application Support/Yapp/recordings/`.
     static func archiveAudioClip(from tempURL: URL) -> String? {
         let fm = FileManager.default
         try? fm.createDirectory(at: recordingsDir, withIntermediateDirectories: true)

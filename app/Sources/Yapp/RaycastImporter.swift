@@ -14,10 +14,10 @@ struct RayconfigImportSummary {
 }
 
 /// Imports unencrypted Raycast macOS preferences (`com.raycast.macos.plist`) and
-/// user-exported `.rayconfig` JSON archives into Mycast.
+/// user-exported `.rayconfig` JSON archives into Yapp.
 enum RaycastImporter {
-    private static let globalHotkeyKey = "mycast.globalHotkey"
-    private static let didBootstrapPlistKey = "mycast.didBootstrapRaycastPlist"
+    private static let globalHotkeyKey = "yapp.globalHotkey"
+    private static let didBootstrapPlistKey = "yapp.didBootstrapRaycastPlist"
 
     /// Read readable settings from Raycast's local macOS plist (`~/Library/Preferences/com.raycast.macos.plist`).
     static func readRaycastPlist() -> RaycastPlistSettings {
@@ -30,7 +30,7 @@ enum RaycastImporter {
         return settings
     }
 
-    /// On first launch (or explicit sync), map readable Raycast plist preferences into Mycast defaults.
+    /// On first launch (or explicit sync), map readable Raycast plist preferences into Yapp defaults.
     static func bootstrapFromRaycastIfNeeded(force: Bool = false) -> RaycastPlistSettings {
         let rc = readRaycastPlist()
         let ud = UserDefaults.standard

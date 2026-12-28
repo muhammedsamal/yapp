@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 @MainActor
-final class MycastApp: NSObject, NSApplicationDelegate {
+final class YappApp: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var panel: LauncherPanel?
     private var settingsController = SettingsWindowController()
@@ -20,7 +20,7 @@ final class MycastApp: NSObject, NSApplicationDelegate {
 
     static func main() {
         let app = NSApplication.shared
-        let delegate = MycastApp()
+        let delegate = YappApp()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         app.run()
@@ -202,7 +202,7 @@ final class MycastApp: NSObject, NSApplicationDelegate {
 
     private func refreshStatusMenuTitle() {
         guard let first = statusItem?.menu?.items.first else { return }
-        first.title = "Toggle Mycast (\(HotkeySpec.display(viewModel.activeMainHotkey)))"
+        first.title = "Toggle Yapp (\(HotkeySpec.display(viewModel.activeMainHotkey)))"
     }
 
     private func updateMenuBarVisibility(_ visible: Bool) {
@@ -219,12 +219,12 @@ final class MycastApp: NSObject, NSApplicationDelegate {
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "bolt.circle.fill", accessibilityDescription: "Mycast")
+            button.image = NSImage(systemSymbolName: "bolt.circle.fill", accessibilityDescription: "Yapp")
             button.image?.isTemplate = true
         }
 
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Toggle Mycast (\(HotkeySpec.display(viewModel.activeMainHotkey)))", action: #selector(menuToggle), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Toggle Yapp (\(HotkeySpec.display(viewModel.activeMainHotkey)))", action: #selector(menuToggle), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Clipboard History (⌥ Space)", action: #selector(menuClipboard), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Window Management", action: #selector(menuWindows), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Hotkeys, Snippets & Links…", action: #selector(menuManage), keyEquivalent: ","))
@@ -232,7 +232,7 @@ final class MycastApp: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Re-index Files & Apps", action: #selector(menuReindex), keyEquivalent: ""))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit Mycast", action: #selector(menuQuit), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: "Quit Yapp", action: #selector(menuQuit), keyEquivalent: "q"))
 
         for mi in menu.items { mi.target = self }
         item.menu = menu
@@ -499,7 +499,7 @@ final class MycastApp: NSObject, NSApplicationDelegate {
 }
 
 enum LoginItemManager {
-    private static let label = "dev.mycast.app"
+    private static let label = "dev.yapp.app"
 
     private static var plistURL: URL {
         FileManager.default.homeDirectoryForCurrentUser

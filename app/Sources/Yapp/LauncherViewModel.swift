@@ -32,15 +32,15 @@ final class LauncherViewModel: ObservableObject {
     @Published var mainHotkeyConflict: Bool = false
     @Published var accessibilityTrusted: Bool = WindowManager.isAccessibilityTrusted
     @Published var residentMemoryMB: Double = 0
-    @Published var showInMenuBar: Bool = UserDefaults.standard.bool(forKey: "mycast.showInMenuBar")
-    @Published var launchAtLogin: Bool = UserDefaults.standard.object(forKey: "mycast.launchAtLogin") == nil
+    @Published var showInMenuBar: Bool = UserDefaults.standard.bool(forKey: "yapp.showInMenuBar")
+    @Published var launchAtLogin: Bool = UserDefaults.standard.object(forKey: "yapp.launchAtLogin") == nil
         ? true
-        : UserDefaults.standard.bool(forKey: "mycast.launchAtLogin")
+        : UserDefaults.standard.bool(forKey: "yapp.launchAtLogin")
     @Published var glassStyle: LauncherGlassStyle = LauncherGlassStyle(
-        rawValue: UserDefaults.standard.string(forKey: "mycast.glassStyle") ?? ""
+        rawValue: UserDefaults.standard.string(forKey: "yapp.glassStyle") ?? ""
     ) ?? .clear
     @Published var appearanceMode: LauncherAppearanceMode = LauncherAppearanceMode(
-        rawValue: UserDefaults.standard.string(forKey: "mycast.appearanceMode") ?? ""
+        rawValue: UserDefaults.standard.string(forKey: "yapp.appearanceMode") ?? ""
     ) ?? .dark
     @Published var showSystemMonitor: Bool = false
     @Published var showMediaConverter: Bool = false
@@ -508,7 +508,7 @@ final class LauncherViewModel: ObservableObject {
                 let ok = self.windowManager.execute(actionID: item.payload, targetApp: target)
                 if !ok && !WindowManager.isAccessibilityTrusted {
                     Task { @MainActor in
-                        self.showToast("Enable Accessibility for Mycast in System Settings")
+                        self.showToast("Enable Accessibility for Yapp in System Settings")
                     }
                 }
             }
@@ -643,25 +643,25 @@ final class LauncherViewModel: ObservableObject {
 
     func setShowInMenuBar(_ visible: Bool) {
         showInMenuBar = visible
-        UserDefaults.standard.set(visible, forKey: "mycast.showInMenuBar")
+        UserDefaults.standard.set(visible, forKey: "yapp.showInMenuBar")
         onMenuBarVisibilityChanged?(visible)
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
         launchAtLogin = enabled
-        UserDefaults.standard.set(enabled, forKey: "mycast.launchAtLogin")
+        UserDefaults.standard.set(enabled, forKey: "yapp.launchAtLogin")
         LoginItemManager.setEnabled(enabled)
     }
 
     func setGlassStyle(_ style: LauncherGlassStyle) {
         glassStyle = style
-        UserDefaults.standard.set(style.rawValue, forKey: "mycast.glassStyle")
+        UserDefaults.standard.set(style.rawValue, forKey: "yapp.glassStyle")
         onGlassStyleChanged?(glassStyle, appearanceMode)
     }
 
     func setAppearanceMode(_ mode: LauncherAppearanceMode) {
         appearanceMode = mode
-        UserDefaults.standard.set(mode.rawValue, forKey: "mycast.appearanceMode")
+        UserDefaults.standard.set(mode.rawValue, forKey: "yapp.appearanceMode")
         onGlassStyleChanged?(glassStyle, appearanceMode)
     }
 
@@ -731,7 +731,7 @@ final class LauncherViewModel: ObservableObject {
         if let item = selectedItem {
             return item.title
         }
-        return "Mycast"
+        return "Yapp"
     }
 
     var contextActions: [ContextAction] {

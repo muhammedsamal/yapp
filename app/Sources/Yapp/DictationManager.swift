@@ -85,17 +85,17 @@ private final class LivePCMBuffer: @unchecked Sendable {
 /// with seamless automatic fallback to local Whisper.cpp (`whisper-server` / `whisper-cli`) when offline or unconfigured.
 @MainActor
 final class DictationManager: ObservableObject {
-    private static let enabledKey = "mycast.dictation.enabled"
-    private static let autoPasteKey = "mycast.dictation.autoPaste"
-    private static let soundsKey = "mycast.dictation.sounds"
-    private static let languageKey = "mycast.dictation.language"
-    private static let devVocabKey = "mycast.dictation.devVocabulary"
-    private static let customVocabKey = "mycast.dictation.customVocab"
-    private static let replacementsKey = "mycast.dictation.replacements"
-    private static let providerKey = "mycast.dictation.provider"
-    private static let geminiModeKey = "mycast.dictation.geminiMode"
-    private static let saveHistoryKey = "mycast.dictation.saveHistory"
-    private static let saveAudioClipsKey = "mycast.dictation.saveAudioClips"
+    private static let enabledKey = "yapp.dictation.enabled"
+    private static let autoPasteKey = "yapp.dictation.autoPaste"
+    private static let soundsKey = "yapp.dictation.sounds"
+    private static let languageKey = "yapp.dictation.language"
+    private static let devVocabKey = "yapp.dictation.devVocabulary"
+    private static let customVocabKey = "yapp.dictation.customVocab"
+    private static let replacementsKey = "yapp.dictation.replacements"
+    private static let providerKey = "yapp.dictation.provider"
+    private static let geminiModeKey = "yapp.dictation.geminiMode"
+    private static let saveHistoryKey = "yapp.dictation.saveHistory"
+    private static let saveAudioClipsKey = "yapp.dictation.saveAudioClips"
 
     /// Natural-prose prompt so Whisper preserves normal sentence casing/punctuation while biasing SWE terms.
     /// (All-caps acronym lists with `--carry-initial-prompt` cause large-v3-turbo to collapse into ALL CAPS on long speech;
@@ -114,7 +114,7 @@ final class DictationManager: ObservableObject {
         "JSON", "YAML", "TOML", "SQL", "Three.js", "Metal", "Xcode", "Homebrew", "zsh", "macOS",
         "Liquid Glass", "whisper.cpp", "llama.cpp", "FFmpeg", "OCR", "CI/CD", "async/await",
         "monorepo", "microservices", "localhost", "endpoint", "webhook", "vibe-coded",
-        "Mycast", "Raycast", "CleanShot", "Ghostty", "Tailscale", "tldraw", "Remotion", "Prisma", "Drizzle"
+        "Yapp", "Raycast", "CleanShot", "Ghostty", "Tailscale", "tldraw", "Remotion", "Prisma", "Drizzle"
     ]
 
     @Published var state: DictationState = .idle
@@ -209,16 +209,16 @@ final class DictationManager: ObservableObject {
     }
 
     var modelPath: String {
-        if let custom = UserDefaults.standard.string(forKey: "mycast.dictation.modelPath"),
+        if let custom = UserDefaults.standard.string(forKey: "yapp.dictation.modelPath"),
            !custom.isEmpty,
            FileManager.default.fileExists(atPath: custom) {
             return custom
         }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let defaultPath = "\(home)/Library/Application Support/Mycast/models/ggml-large-v3-turbo.bin"
+        let defaultPath = "\(home)/Library/Application Support/Yapp/models/ggml-large-v3-turbo.bin"
         let candidates = [
             defaultPath,
-            "\(home)/Library/Application Support/Mycast/models/ggml-base.en.bin"
+            "\(home)/Library/Application Support/Yapp/models/ggml-base.en.bin"
         ]
         return candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) ?? defaultPath
     }
@@ -345,7 +345,7 @@ final class DictationManager: ObservableObject {
     private static func cleanupStaleTempRecordings() {
         let tmp = FileManager.default.temporaryDirectory
         guard let items = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) else { return }
-        for url in items where url.lastPathComponent.hasPrefix("mycast_dictation_") && url.pathExtension == "wav" {
+        for url in items where url.lastPathComponent.hasPrefix("yapp_dictation_") && url.pathExtension == "wav" {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -728,7 +728,7 @@ final class DictationManager: ObservableObject {
         }
 
         let wavURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mycast_dictation_\(UUID().uuidString).wav")
+            .appendingPathComponent("yapp_dictation_\(UUID().uuidString).wav")
 
         guard let outFile = try? AVAudioFile(
             forWriting: wavURL,
@@ -1040,7 +1040,7 @@ final class DictationManager: ObservableObject {
                     }
                     modeUsed = "local"
                 } else {
-                    result = .failure(NSError(domain: "MycastDictation", code: 20, userInfo: [
+                    result = .failure(NSError(domain: "YappDictation", code: 20, userInfo: [
                         NSLocalizedDescriptionKey: "Gemini unavailable & no local Whisper backup"
                     ]))
                 }
@@ -1152,10 +1152,10 @@ final class DictationManager: ObservableObject {
         prompt: String
     ) async -> Result<String, NSError> {
         guard let url = URL(string: "http://127.0.0.1:\(port)/inference") else {
-            return .failure(NSError(domain: "MycastDictation", code: 10, userInfo: [NSLocalizedDescriptionKey: "Invalid server URL"]))
+            return .failure(NSError(domain: "YappDictation", code: 10, userInfo: [NSLocalizedDescriptionKey: "Invalid server URL"]))
         }
 
-        let boundary = "MycastWhisper-\(UUID().uuidString)"
+        let boundary = "YappWhisper-\(UUID().uuidString)"
         var body = Data()
 
         func appendField(_ name: String, _ value: String) {
@@ -1187,7 +1187,7 @@ final class DictationManager: ObservableObject {
         do {
             let (data, resp) = try await localSession.data(for: req)
             guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                return .failure(NSError(domain: "MycastDictation", code: 11, userInfo: [NSLocalizedDescriptionKey: "Whisper server error"]))
+                return .failure(NSError(domain: "YappDictation", code: 11, userInfo: [NSLocalizedDescriptionKey: "Whisper server error"]))
             }
             if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let text = obj["text"] as? String {
@@ -1196,9 +1196,9 @@ final class DictationManager: ObservableObject {
             if let plain = String(data: data, encoding: .utf8) {
                 return .success(plain)
             }
-            return .failure(NSError(domain: "MycastDictation", code: 12, userInfo: [NSLocalizedDescriptionKey: "Invalid response"]))
+            return .failure(NSError(domain: "YappDictation", code: 12, userInfo: [NSLocalizedDescriptionKey: "Invalid response"]))
         } catch {
-            return .failure(NSError(domain: "MycastDictation", code: 13, userInfo: [NSLocalizedDescriptionKey: "Server unreachable"]))
+            return .failure(NSError(domain: "YappDictation", code: 13, userInfo: [NSLocalizedDescriptionKey: "Server unreachable"]))
         }
     }
 
@@ -1234,7 +1234,7 @@ final class DictationManager: ObservableObject {
             try proc.run()
             proc.waitUntilExit()
         } catch {
-            return .failure(NSError(domain: "MycastDictation", code: 1, userInfo: [
+            return .failure(NSError(domain: "YappDictation", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Failed to run whisper-cli"
             ]))
         }
@@ -1242,7 +1242,7 @@ final class DictationManager: ObservableObject {
         let data = stdout.fileHandleForReading.readDataToEndOfFile()
         let text = String(data: data, encoding: .utf8) ?? ""
         if proc.terminationStatus != 0 && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .failure(NSError(domain: "MycastDictation", code: Int(proc.terminationStatus), userInfo: [
+            return .failure(NSError(domain: "YappDictation", code: Int(proc.terminationStatus), userInfo: [
                 NSLocalizedDescriptionKey: "Whisper failed (\(proc.terminationStatus))"
             ]))
         }

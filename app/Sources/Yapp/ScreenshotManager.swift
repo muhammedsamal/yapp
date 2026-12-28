@@ -189,21 +189,21 @@ final class ScreenshotManager: ObservableObject {
     }
 
     @Published var saveMode: ScreenshotSaveMode = ScreenshotSaveMode(
-        rawValue: UserDefaults.standard.string(forKey: "mycast.screenshot.saveMode") ?? ""
+        rawValue: UserDefaults.standard.string(forKey: "yapp.screenshot.saveMode") ?? ""
     ) ?? .copyAndSave
-    @Published var openEditorAfterCapture: Bool = UserDefaults.standard.object(forKey: "mycast.screenshot.openEditor") == nil
+    @Published var openEditorAfterCapture: Bool = UserDefaults.standard.object(forKey: "yapp.screenshot.openEditor") == nil
         ? true
-        : UserDefaults.standard.bool(forKey: "mycast.screenshot.openEditor")
-    @Published var saveDirectory: String = UserDefaults.standard.string(forKey: "mycast.screenshot.saveDir")
+        : UserDefaults.standard.bool(forKey: "yapp.screenshot.openEditor")
+    @Published var saveDirectory: String = UserDefaults.standard.string(forKey: "yapp.screenshot.saveDir")
         ?? ScreenshotManager.defaultScreenshotsDir
-    @Published var imageFormat: String = UserDefaults.standard.string(forKey: "mycast.screenshot.format") ?? "png"
-    @Published var playShutterSound: Bool = UserDefaults.standard.object(forKey: "mycast.screenshot.sound") == nil
+    @Published var imageFormat: String = UserDefaults.standard.string(forKey: "yapp.screenshot.format") ?? "png"
+    @Published var playShutterSound: Bool = UserDefaults.standard.object(forKey: "yapp.screenshot.sound") == nil
         ? false
-        : UserDefaults.standard.bool(forKey: "mycast.screenshot.sound")
-    @Published var recordMicAudio: Bool = UserDefaults.standard.bool(forKey: "mycast.recording.mic")
-    @Published var recordShowClicks: Bool = UserDefaults.standard.object(forKey: "mycast.recording.clicks") == nil
+        : UserDefaults.standard.bool(forKey: "yapp.screenshot.sound")
+    @Published var recordMicAudio: Bool = UserDefaults.standard.bool(forKey: "yapp.recording.mic")
+    @Published var recordShowClicks: Bool = UserDefaults.standard.object(forKey: "yapp.recording.clicks") == nil
         ? true
-        : UserDefaults.standard.bool(forKey: "mycast.recording.clicks")
+        : UserDefaults.standard.bool(forKey: "yapp.recording.clicks")
     @Published var isRecordingScreen: Bool = false
     @Published var isCapturing: Bool = false
 
@@ -217,12 +217,12 @@ final class ScreenshotManager: ObservableObject {
         self.clipboardMonitor = clipboardMonitor
 
         // One-time migration to Copy & Save into ~/Documents/Screenshots by default
-        let migratedKey = "mycast.screenshot.migratedScreenshotsDirV1"
+        let migratedKey = "yapp.screenshot.migratedScreenshotsDirV1"
         if !UserDefaults.standard.bool(forKey: migratedKey) {
             UserDefaults.standard.set(true, forKey: migratedKey)
             let oldDefault = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Documents").path
-            if saveDirectory == oldDefault || UserDefaults.standard.string(forKey: "mycast.screenshot.saveDir") == nil {
+            if saveDirectory == oldDefault || UserDefaults.standard.string(forKey: "yapp.screenshot.saveDir") == nil {
                 setSaveDirectory(Self.defaultScreenshotsDir)
             }
             setSaveMode(.copyAndSave)
@@ -235,37 +235,37 @@ final class ScreenshotManager: ObservableObject {
 
     func setSaveMode(_ mode: ScreenshotSaveMode) {
         saveMode = mode
-        UserDefaults.standard.set(mode.rawValue, forKey: "mycast.screenshot.saveMode")
+        UserDefaults.standard.set(mode.rawValue, forKey: "yapp.screenshot.saveMode")
     }
 
     func setOpenEditor(_ open: Bool) {
         openEditorAfterCapture = open
-        UserDefaults.standard.set(open, forKey: "mycast.screenshot.openEditor")
+        UserDefaults.standard.set(open, forKey: "yapp.screenshot.openEditor")
     }
 
     func setSaveDirectory(_ path: String) {
         saveDirectory = path
-        UserDefaults.standard.set(path, forKey: "mycast.screenshot.saveDir")
+        UserDefaults.standard.set(path, forKey: "yapp.screenshot.saveDir")
     }
 
     func setImageFormat(_ fmt: String) {
         imageFormat = fmt
-        UserDefaults.standard.set(fmt, forKey: "mycast.screenshot.format")
+        UserDefaults.standard.set(fmt, forKey: "yapp.screenshot.format")
     }
 
     func setPlayShutterSound(_ play: Bool) {
         playShutterSound = play
-        UserDefaults.standard.set(play, forKey: "mycast.screenshot.sound")
+        UserDefaults.standard.set(play, forKey: "yapp.screenshot.sound")
     }
 
     func setRecordMicAudio(_ enabled: Bool) {
         recordMicAudio = enabled
-        UserDefaults.standard.set(enabled, forKey: "mycast.recording.mic")
+        UserDefaults.standard.set(enabled, forKey: "yapp.recording.mic")
     }
 
     func setRecordShowClicks(_ enabled: Bool) {
         recordShowClicks = enabled
-        UserDefaults.standard.set(enabled, forKey: "mycast.recording.clicks")
+        UserDefaults.standard.set(enabled, forKey: "yapp.recording.clicks")
     }
 
     func pickSaveDirectory() {
@@ -330,7 +330,7 @@ final class ScreenshotManager: ObservableObject {
 
         let df = DateFormatter()
         df.dateFormat = "yyyy-MM-dd-HHmmss"
-        let outURL = dirURL.appendingPathComponent("MyCast-Recording-\(df.string(from: Date())).mov")
+        let outURL = dirURL.appendingPathComponent("Yapp-Recording-\(df.string(from: Date())).mov")
 
         var args = ["-v", "-i", "-J", "video"]
         if recordMicAudio { args.append("-g") }
@@ -402,7 +402,7 @@ final class ScreenshotManager: ObservableObject {
         onCaptured: @escaping @MainActor (NSImage, Data) -> Void
     ) {
         let tmpURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("mycast_shot_\(UUID().uuidString).png")
+            .appendingPathComponent("yapp_shot_\(UUID().uuidString).png")
         var fullArgs = args
         if !playShutterSound { fullArgs.append("-x") }
         fullArgs.append(tmpURL.path)

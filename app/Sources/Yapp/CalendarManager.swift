@@ -147,10 +147,10 @@ enum CalendarAuthState: Equatable {
 /// Native macOS EventKit calendar manager with smart lookahead filtering (never shows distant/next-year events).
 @MainActor
 final class CalendarManager: ObservableObject {
-    private static let enabledKey = "mycast.calendar.enabled"
-    private static let lookaheadKey = "mycast.calendar.lookahead"
-    private static let includeAllDayKey = "mycast.calendar.includeAllDay"
-    private static let excludedCalsKey = "mycast.calendar.excludedIDs"
+    private static let enabledKey = "yapp.calendar.enabled"
+    private static let lookaheadKey = "yapp.calendar.lookahead"
+    private static let includeAllDayKey = "yapp.calendar.includeAllDay"
+    private static let excludedCalsKey = "yapp.calendar.excludedIDs"
 
     @Published var enabled: Bool = UserDefaults.standard.object(forKey: enabledKey) == nil
         ? true

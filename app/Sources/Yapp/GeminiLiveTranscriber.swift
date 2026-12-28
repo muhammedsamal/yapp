@@ -34,7 +34,7 @@ enum GeminiTranscribeMode: String, CaseIterable, Identifiable {
 
 /// Secure macOS Keychain storage for the user's Gemini API key (never written to UserDefaults or git).
 enum GeminiAPIKeyStore {
-    private static let service = "dev.mycast.app"
+    private static let service = "dev.yapp.app"
     private static let account = "gemini_api_key"
 
     static func load() -> String {
@@ -309,7 +309,7 @@ final class GeminiLiveTranscriber: @unchecked Sendable {
     static func testConnection(apiKey: String) async -> Result<Void, NSError> {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = makeEndpointURL(apiKey: trimmed) else {
-            return .failure(NSError(domain: "MycastGemini", code: 1, userInfo: [
+            return .failure(NSError(domain: "YappGemini", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Enter a valid Gemini API key first"
             ]))
         }
@@ -319,7 +319,7 @@ final class GeminiLiveTranscriber: @unchecked Sendable {
         defer { task.cancel(with: .normalClosure, reason: nil) }
 
         guard let setupText = buildSetupMessage(language: "en", mode: .smart, customVocabulary: []) else {
-            return .failure(NSError(domain: "MycastGemini", code: 2, userInfo: [
+            return .failure(NSError(domain: "YappGemini", code: 2, userInfo: [
                 NSLocalizedDescriptionKey: "Failed to build setup payload"
             ]))
         }
@@ -330,12 +330,12 @@ final class GeminiLiveTranscriber: @unchecked Sendable {
                 group.addTask { try await task.receive() }
                 group.addTask {
                     try await Task.sleep(nanoseconds: 5_000_000_000)
-                    throw NSError(domain: "MycastGemini", code: 3, userInfo: [
+                    throw NSError(domain: "YappGemini", code: 3, userInfo: [
                         NSLocalizedDescriptionKey: "Connection timed out (5s)"
                     ])
                 }
                 guard let first = try await group.next() else {
-                    throw NSError(domain: "MycastGemini", code: 4, userInfo: [
+                    throw NSError(domain: "YappGemini", code: 4, userInfo: [
                         NSLocalizedDescriptionKey: "No response from Gemini"
                     ])
                 }
@@ -354,11 +354,11 @@ final class GeminiLiveTranscriber: @unchecked Sendable {
                 return .success(())
             }
             let detail = String(data: data, encoding: .utf8) ?? "Unexpected response"
-            return .failure(NSError(domain: "MycastGemini", code: 5, userInfo: [
+            return .failure(NSError(domain: "YappGemini", code: 5, userInfo: [
                 NSLocalizedDescriptionKey: detail.prefix(120).description
             ]))
         } catch {
-            return .failure(NSError(domain: "MycastGemini", code: 6, userInfo: [
+            return .failure(NSError(domain: "YappGemini", code: 6, userInfo: [
                 NSLocalizedDescriptionKey: error.localizedDescription
             ]))
         }

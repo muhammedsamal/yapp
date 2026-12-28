@@ -257,7 +257,7 @@ struct SettingsRootView: View {
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 32, height: 32)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Mycast Local")
+                            Text("Yapp Local")
                                 .font(.system(size: 12.5, weight: .semibold))
                             Text("Rust Core · No Telemetry")
                                 .font(.system(size: 10.5))
@@ -425,7 +425,7 @@ struct SettingsRootView: View {
     private var generalBody: some View {
         VStack(spacing: 14) {
             SettingsCard {
-                SettingsRow(title: "Mycast Hotkey", subtitle: "Primary global shortcut to toggle the launcher") {
+                SettingsRow(title: "Yapp Hotkey", subtitle: "Primary global shortcut to toggle the launcher") {
                     HStack(spacing: 6) {
                         DarkPillButton("⌘ Space", active: vm.preferredMainHotkey == "Command-49") {
                             vm.updateMainHotkey("Command-49")
@@ -494,7 +494,7 @@ struct SettingsRootView: View {
             }
 
             SettingsCard {
-                SettingsRow(title: "Launch at Login", subtitle: "Automatically start Mycast in the background when you sign in to macOS") {
+                SettingsRow(title: "Launch at Login", subtitle: "Automatically start Yapp in the background when you sign in to macOS") {
                     Toggle("", isOn: Binding(
                         get: { vm.launchAtLogin },
                         set: { vm.setLaunchAtLogin($0) }
@@ -503,7 +503,7 @@ struct SettingsRootView: View {
                     .toggleStyle(.switch)
                 }
                 SettingsDivider()
-                SettingsRow(title: "Show in Menu Bar", subtitle: "Display the Mycast icon in the macOS menu bar") {
+                SettingsRow(title: "Show in Menu Bar", subtitle: "Display the Yapp icon in the macOS menu bar") {
                     Toggle("", isOn: Binding(
                         get: { vm.showInMenuBar },
                         set: { vm.setShowInMenuBar($0) }
@@ -993,7 +993,7 @@ struct SettingsRootView: View {
 
     private var aboutBody: some View {
         SettingsCard {
-            SettingsRow(title: "Version", subtitle: "Mycast 0.1.0 (SwiftUI + AppKit + Rust Static Core)") {
+            SettingsRow(title: "Version", subtitle: "Yapp 0.1.0 (SwiftUI + AppKit + Rust Static Core)") {
                 Text("arm64")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -1303,7 +1303,7 @@ private struct DictationSettingsBody: View {
                             dictation.setCustomVocabulary(customVocabDraft)
                         }
                     }
-                    TextField("e.g. Mycast, Ghostty, Remotion, Supabase, Drizzle", text: $customVocabDraft)
+                    TextField("e.g. Yapp, Ghostty, Remotion, Supabase, Drizzle", text: $customVocabDraft)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12))
                         .onSubmit {
@@ -1357,7 +1357,7 @@ private struct DictationSettingsBody: View {
             SettingsCard {
                 SettingsRow(
                     title: "Local Dictation Log (SQLite)",
-                    subtitle: "~/Library/Application Support/Mycast/dictation_history.db · stores raw + final transcript, engine, latency & app"
+                    subtitle: "~/Library/Application Support/Yapp/dictation_history.db · stores raw + final transcript, engine, latency & app"
                 ) {
                     Toggle("", isOn: Binding(
                         get: { dictation.saveHistory },
@@ -1369,7 +1369,7 @@ private struct DictationSettingsBody: View {
                 SettingsDivider()
                 SettingsRow(
                     title: "Archive Audio Clips (.wav)",
-                    subtitle: "Also keep 16 kHz mono WAV recordings in Application Support/Mycast/recordings/ for future ASR training"
+                    subtitle: "Also keep 16 kHz mono WAV recordings in Application Support/Yapp/recordings/ for future ASR training"
                 ) {
                     Toggle("", isOn: Binding(
                         get: { dictation.saveAudioClips },
@@ -1546,9 +1546,9 @@ private struct CalendarSettingsBody: View {
         case .authorized:
             return "Connected to Apple Calendar via EventKit (\(calendar.availableCalendars.count) calendars)"
         case .notDetermined:
-            return "Mycast needs read access to Apple Calendar to display upcoming events"
+            return "Yapp needs read access to Apple Calendar to display upcoming events"
         case .denied:
-            return "Denied — enable Calendar access for Mycast in System Settings → Privacy & Security"
+            return "Denied — enable Calendar access for Yapp in System Settings → Privacy & Security"
         }
     }
 }

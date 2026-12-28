@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "mycast-core"
+name = "yapp-core"
 version = "0.1.0"

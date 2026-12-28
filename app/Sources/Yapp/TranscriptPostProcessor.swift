@@ -201,7 +201,6 @@ enum TranscriptPostProcessor {
             (#"\bwhite\s+coded\b"#, "vibe-coded"),
             (#"\bvibe\s+coded\b"#, "vibe-coded"),
             (#"\bwhite\s+coding\b"#, "vibe coding"),
-            (#"\bmy\s+cast\b"#, "Mycast"),
             (#"\bray\s+cast\b"#, "Raycast"),
             (#"\bclean\s+shot\b"#, "CleanShot"),
             (#"\bghost\s+tea\b"#, "Ghostty"),
@@ -246,7 +245,7 @@ enum TranscriptPostProcessor {
             // Platforms & Apps
             "macOS", "iOS", "iPadOS", "visionOS", "watchOS", "Xcode", "Homebrew",
             "GitHub", "GitLab", "Bitbucket", "OpenAI", "ChatGPT", "DeepSeek", "FFmpeg",
-            "Mycast", "Raycast", "CleanShot", "Shottr", "Ghostty", "Tailscale", "README",
+            "Yapp", "Raycast", "CleanShot", "Shottr", "Ghostty", "Tailscale", "README",
             "Makefile", "plist", "DMG", "icns", "PNG", "JPEG", "WebP", "AVIF", "HEIC",
             "MP4", "MOV", "MKV", "GIF", "MP3", "WAV", "FLAC",
         ]

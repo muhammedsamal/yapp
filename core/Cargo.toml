@@ -1,11 +1,11 @@
 [package]
-name = "mycast-core"
+name = "yapp-core"
 version = "0.1.0"
 edition = "2021"
-description = "High-performance Rust search, indexing, calculator, and storage core for Mycast"
+description = "High-performance Rust search, indexing, calculator, and storage core for Yapp"
 
 [lib]
-name = "mycast_core"
+name = "yapp_core"
 crate-type = ["staticlib", "rlib"]
 
 [profile.release]

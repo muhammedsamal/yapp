@@ -1,4 +1,4 @@
-module CMycastCore {
-    header "mycast_core.h"
+module CYappCore {
+    header "yapp_core.h"
     export *
 }
