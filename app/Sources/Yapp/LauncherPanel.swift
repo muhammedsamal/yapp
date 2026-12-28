@@ -22,6 +22,14 @@ enum LauncherAppearanceMode: String, CaseIterable, Identifiable {
         case .light: return NSAppearance(named: .aqua)
         }
     }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .auto: return nil
+        case .dark: return .dark
+        case .light: return .light
+        }
+    }
 }
 
 /// Floating macOS Tahoe Liquid Glass panel (`NSGlassEffectView` with crisp fluorescent specular edges and zero corner artifacts).

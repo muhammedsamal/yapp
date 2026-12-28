@@ -4,6 +4,7 @@ import SwiftUI
 struct LauncherView: View {
     @ObservedObject var vm: LauncherViewModel
     @FocusState private var isSearchFocused: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     private var suggestionSplitIndex: Int {
         guard vm.query.isEmpty, vm.mode == .all, vm.items.count > 5 else { return 0 }
@@ -85,10 +86,11 @@ struct LauncherView: View {
                     Rectangle()
                         .fill(.ultraThinMaterial)
                         .opacity(0.55)
-                    GlassPalette.clearScrim
+                    GlassPalette.clearScrim(for: vm.appearanceMode.colorScheme ?? colorScheme)
                 }
             }
         }
+        .preferredColorScheme(vm.appearanceMode.colorScheme)
         .animation(.spring(response: 0.18, dampingFraction: 0.88), value: vm.showActionsMenu)
         .overlay(alignment: .bottom) {
             if let toast = vm.toastMessage {
@@ -1251,6 +1253,10 @@ private struct ResultRowView: View {
         if isSelected {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(GlassPalette.selectionFill)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(GlassPalette.selectionBorder, lineWidth: 0.75)
+                )
         } else if isHovered {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(GlassPalette.hoverFill)

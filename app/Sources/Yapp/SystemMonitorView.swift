@@ -54,48 +54,21 @@ struct NumberFlowText: View {
     }
 }
 
-/// Adaptive Liquid Glass tokens that stay crisp and unmistakable in BOTH Light Mode and Dark Mode,
-/// even over bright white or pitch-black windows behind the panel.
+/// Adaptive Liquid Glass tokens using native SwiftUI `Color.primary` so appearance resolution
+/// always matches the panel's resolved `colorScheme` (never desyncs on Light-mode macOS with Dark panel).
 enum GlassPalette {
-    private static func dynamic(dark: NSColor, light: NSColor) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return isDark ? dark : light
-        })
-    }
+    static let selectionFill = Color.primary.opacity(0.16)
+    static let selectionBorder = Color.primary.opacity(0.14)
+    static let hoverFill = Color.primary.opacity(0.065)
+    static let divider = Color.primary.opacity(0.10)
+    static let zebraFill = Color.primary.opacity(0.05)
+    static let cardFill = Color.primary.opacity(0.07)
+    static let cardBorder = Color.primary.opacity(0.14)
+    static let runningDot = Color.primary.opacity(0.55)
 
-    static let selectionFill = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.22),
-        light: NSColor.black.withAlphaComponent(0.14)
-    )
-    static let clearScrim = dynamic(
-        dark: NSColor.black.withAlphaComponent(0.56),
-        light: NSColor.white.withAlphaComponent(0.62)
-    )
-    static let hoverFill = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.065),
-        light: NSColor.black.withAlphaComponent(0.05)
-    )
-    static let divider = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.10),
-        light: NSColor.black.withAlphaComponent(0.10)
-    )
-    static let zebraFill = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.05),
-        light: NSColor.black.withAlphaComponent(0.045)
-    )
-    static let cardFill = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.07),
-        light: NSColor.black.withAlphaComponent(0.055)
-    )
-    static let cardBorder = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.14),
-        light: NSColor.black.withAlphaComponent(0.12)
-    )
-    static let runningDot = dynamic(
-        dark: NSColor.white.withAlphaComponent(0.55),
-        light: NSColor.black.withAlphaComponent(0.45)
-    )
+    static func clearScrim(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.black.opacity(0.56) : Color.white.opacity(0.68)
+    }
 }
 
 /// Shared traffic-light color helper for usage percentages (green < 60%, yellow 60-84%, red >= 85%),
