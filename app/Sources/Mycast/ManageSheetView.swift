@@ -1147,6 +1147,7 @@ private struct DarkPillButton: View {
 
 private struct DictationSettingsBody: View {
     @ObservedObject var dictation: DictationManager
+    @State private var apiKeyDraft: String = ""
     @State private var customVocabDraft: String = ""
     @State private var ruleFromDraft: String = ""
     @State private var ruleToDraft: String = ""
@@ -1161,6 +1162,88 @@ private struct DictationSettingsBody: View {
                     ))
                     .labelsHidden()
                     .toggleStyle(.switch)
+                }
+                SettingsDivider()
+                SettingsRow(
+                    title: "Speech Engine",
+                    subtitle: "Google Gemini (gemini-transcribe-live-1) is primary; Local Whisper automatically runs as offline backup"
+                ) {
+                    HStack(spacing: 6) {
+                        DarkPillButton("Google Gemini", active: dictation.provider == .gemini) {
+                            dictation.setProvider(.gemini)
+                        }
+                        DarkPillButton("Local Whisper", active: dictation.provider == .local) {
+                            dictation.setProvider(.local)
+                        }
+                    }
+                }
+                if dictation.provider == .gemini {
+                    SettingsDivider()
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Gemini API Key (Keychain)")
+                                    .font(.system(size: 13.5))
+                                Text(dictation.hasGeminiAPIKey
+                                    ? "Stored securely in macOS Keychain · active for real-time streaming"
+                                    : "Paste your AI Studio key (Free tier or Google AI Ultra credits) — using Local Whisper backup until set")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary.opacity(0.78))
+                            }
+                            Spacer()
+                            DarkPillButton("Get Key") {
+                                if let url = URL(string: "https://aistudio.google.com/apikey") {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            }
+                        }
+                        HStack(spacing: 8) {
+                            SecureField(dictation.hasGeminiAPIKey ? "Saved in Keychain (paste new key to replace)" : "AIza…", text: $apiKeyDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 12))
+                                .onSubmit {
+                                    if !apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        dictation.saveGeminiAPIKey(apiKeyDraft)
+                                        apiKeyDraft = ""
+                                    }
+                                }
+                            DarkPillButton("Save") {
+                                dictation.saveGeminiAPIKey(apiKeyDraft)
+                                apiKeyDraft = ""
+                            }
+                            DarkPillButton(dictation.isTestingGemini ? "Testing…" : "Test") {
+                                dictation.testGeminiConnection(draftKey: apiKeyDraft)
+                            }
+                            if dictation.hasGeminiAPIKey {
+                                DarkPillButton("Clear") {
+                                    dictation.clearGeminiAPIKey()
+                                    apiKeyDraft = ""
+                                }
+                            }
+                        }
+                        if let status = dictation.geminiTestStatus {
+                            Text(status)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(dictation.geminiTestSuccess == true ? .green : (dictation.geminiTestSuccess == false ? .orange : .secondary))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+
+                    SettingsDivider()
+                    SettingsRow(
+                        title: "Gemini Transcription Mode",
+                        subtitle: "Smart removes filler words & formats punctuation; Verbatim transcribes word-for-word"
+                    ) {
+                        HStack(spacing: 6) {
+                            DarkPillButton("Smart", active: dictation.geminiMode == .smart) {
+                                dictation.setGeminiMode(.smart)
+                            }
+                            DarkPillButton("Verbatim", active: dictation.geminiMode == .verbatim) {
+                                dictation.setGeminiMode(.verbatim)
+                            }
+                        }
+                    }
                 }
                 SettingsDivider()
                 SettingsRow(title: "Auto-paste after Copying", subtitle: "Paste transcribed text into the active app automatically (requires Accessibility)") {
@@ -1272,16 +1355,56 @@ private struct DictationSettingsBody: View {
             }
 
             SettingsCard {
-                SettingsRow(title: "Warm Metal Server", subtitle: dictation.whisperServerBinaryPath) {
-                    Text(dictation.serverReady ? "Warm · Metal GPU" : (dictation.enabled && dictation.isReady ? "Warming…" : "Stopped"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(dictation.serverReady ? .green : .secondary)
+                SettingsRow(
+                    title: "Local Dictation Log (SQLite)",
+                    subtitle: "~/Library/Application Support/Mycast/dictation_history.db · stores raw + final transcript, engine, latency & app"
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { dictation.saveHistory },
+                        set: { dictation.setSaveHistory($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
                 }
                 SettingsDivider()
-                SettingsRow(title: "Local Whisper Model", subtitle: dictation.modelPath) {
-                    Text(dictation.isReady ? "Ready" : "Missing")
+                SettingsRow(
+                    title: "Archive Audio Clips (.wav)",
+                    subtitle: "Also keep 16 kHz mono WAV recordings in Application Support/Mycast/recordings/ for future ASR training"
+                ) {
+                    Toggle("", isOn: Binding(
+                        get: { dictation.saveAudioClips },
+                        set: { dictation.setSaveAudioClips($0) }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+                SettingsDivider()
+                SettingsRow(
+                    title: "Recorded Interactions",
+                    subtitle: dictation.historyExportStatus ?? "\(dictation.historyCount) saved locally (never uploaded)"
+                ) {
+                    HStack(spacing: 6) {
+                        DarkPillButton("Export JSONL") {
+                            dictation.exportHistoryJSONL()
+                        }
+                        DarkPillButton("Reveal DB") {
+                            dictation.revealHistoryInFinder()
+                        }
+                    }
+                }
+            }
+
+            SettingsCard {
+                SettingsRow(title: "Active Engine", subtitle: dictation.canUseGemini ? "Google \(GeminiLiveTranscriber.modelID) (WebSocket)" : "Local Whisper (Metal GPU)") {
+                    Text(dictation.canUseGemini ? "Gemini Live" : (dictation.serverReady ? "Warm · Metal GPU" : "Local Backup"))
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(dictation.isReady ? .green : .orange)
+                        .foregroundStyle((dictation.canUseGemini || dictation.serverReady) ? .green : .secondary)
+                }
+                SettingsDivider()
+                SettingsRow(title: "Local Whisper Backup", subtitle: dictation.modelPath) {
+                    Text(dictation.isLocalWhisperReady ? (dictation.canUseGemini ? "Armed (On-Demand)" : (dictation.serverReady ? "Warm · Metal GPU" : "Ready")) : "Missing")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(dictation.isLocalWhisperReady ? .green : .orange)
                 }
             }
         }

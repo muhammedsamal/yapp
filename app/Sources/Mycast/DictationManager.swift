@@ -81,8 +81,8 @@ private final class LivePCMBuffer: @unchecked Sendable {
     }
 }
 
-/// Offline local Whisper.cpp (warm Metal GPU `whisper-server` + `whisper-cli` fallback)
-/// triggered by standalone Right ⌘ tap with real-time live streaming text & SWE vocabulary prompting.
+/// Real-time dictation engine (MyVoice): Google Gemini Live (`gemini-transcribe-live-1`) by default,
+/// with seamless automatic fallback to local Whisper.cpp (`whisper-server` / `whisper-cli`) when offline or unconfigured.
 @MainActor
 final class DictationManager: ObservableObject {
     private static let enabledKey = "mycast.dictation.enabled"
@@ -92,16 +92,52 @@ final class DictationManager: ObservableObject {
     private static let devVocabKey = "mycast.dictation.devVocabulary"
     private static let customVocabKey = "mycast.dictation.customVocab"
     private static let replacementsKey = "mycast.dictation.replacements"
+    private static let providerKey = "mycast.dictation.provider"
+    private static let geminiModeKey = "mycast.dictation.geminiMode"
+    private static let saveHistoryKey = "mycast.dictation.saveHistory"
+    private static let saveAudioClipsKey = "mycast.dictation.saveAudioClips"
 
     /// Natural-prose prompt so Whisper preserves normal sentence casing/punctuation while biasing SWE terms.
     /// (All-caps acronym lists with `--carry-initial-prompt` cause large-v3-turbo to collapse into ALL CAPS on long speech;
     /// `TranscriptPostProcessor` handles canonical casing for ~200+ dev acronyms and custom words locally.)
     static let defaultDevVocabulary = "Software engineering discussion about TypeScript, React, Next.js, Rust, SwiftUI, AppKit, Python, SQLite, PostgreSQL, Docker, Kubernetes, GraphQL, WebSocket, and macOS."
 
+    /// High-signal software engineering vocabulary passed natively to Gemini Live (`customVocabulary`, up to 1,000 terms).
+    private static let defaultGeminiVocabTerms: [String] = [
+        "TypeScript", "JavaScript", "React", "Next.js", "Tailwind CSS", "shadcn/ui", "Vite",
+        "Node.js", "pnpm", "npm", "npx", "Zod", "Rust", "Cargo", "Swift", "SwiftUI", "AppKit",
+        "EventKit", "CoreML", "AVFoundation", "Python", "FastAPI", "SQLite", "PostgreSQL",
+        "MySQL", "MongoDB", "DynamoDB", "DuckDB", "Supabase", "Firebase", "Redis", "GraphQL",
+        "REST API", "WebSocket", "WebRTC", "WebGL", "WebGPU", "WebAssembly", "OAuth", "JWT",
+        "gRPC", "tRPC", "Docker", "Dockerfile", "Kubernetes", "kubectl", "Terraform", "AWS",
+        "GCP", "Cloudflare", "Vercel", "GitHub", "GitLab", "gh CLI", "FFI", "MCP", "SDK",
+        "JSON", "YAML", "TOML", "SQL", "Three.js", "Metal", "Xcode", "Homebrew", "zsh", "macOS",
+        "Liquid Glass", "whisper.cpp", "llama.cpp", "FFmpeg", "OCR", "CI/CD", "async/await",
+        "monorepo", "microservices", "localhost", "endpoint", "webhook", "vibe-coded",
+        "Mycast", "Raycast", "CleanShot", "Ghostty", "Tailscale", "tldraw", "Remotion", "Prisma", "Drizzle"
+    ]
+
     @Published var state: DictationState = .idle
     @Published var liveTranscript: String = ""
     @Published var isSpeaking: Bool = false
     @Published var serverReady: Bool = false
+    @Published var provider: DictationProvider = DictationProvider(
+        rawValue: UserDefaults.standard.string(forKey: providerKey) ?? ""
+    ) ?? .gemini
+    @Published var geminiMode: GeminiTranscribeMode = GeminiTranscribeMode(
+        rawValue: UserDefaults.standard.string(forKey: geminiModeKey) ?? ""
+    ) ?? .smart
+    @Published var hasGeminiAPIKey: Bool = !GeminiAPIKeyStore.load().isEmpty
+    @Published var isTestingGemini: Bool = false
+    @Published var geminiTestStatus: String? = nil
+    @Published var geminiTestSuccess: Bool? = nil
+    @Published var usingBackupEngine: Bool = false
+    @Published var saveHistory: Bool = UserDefaults.standard.object(forKey: saveHistoryKey) == nil
+        ? true
+        : UserDefaults.standard.bool(forKey: saveHistoryKey)
+    @Published var saveAudioClips: Bool = UserDefaults.standard.bool(forKey: saveAudioClipsKey)
+    @Published var historyCount: Int = 0
+    @Published var historyExportStatus: String? = nil
     @Published var enabled: Bool = UserDefaults.standard.object(forKey: enabledKey) == nil
         ? true
         : UserDefaults.standard.bool(forKey: enabledKey)
@@ -136,10 +172,14 @@ final class DictationManager: ObservableObject {
     private var rightCmdCancelled = false
     private var rightCmdDownTime: CFAbsoluteTime = 0
 
-    // Warm whisper-server daemon (loopback 127.0.0.1 only)
+    // Warm whisper-server daemon (loopback 127.0.0.1 only; kept warm when local Whisper is primary)
     private var serverProcess: Process?
     private var serverPort: UInt16 = 0
     private var serverHealthTask: Task<Void, Never>?
+
+    // Real-time Gemini Live WebSocket session
+    private var geminiTranscriber: GeminiLiveTranscriber?
+    private let historyStore = DictationHistoryStore()
 
     // Audio capture & live streaming
     private var audioEngine: AVAudioEngine?
@@ -183,10 +223,42 @@ final class DictationManager: ObservableObject {
         return candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) ?? defaultPath
     }
 
-    var isReady: Bool {
+    var isLocalWhisperReady: Bool {
         (FileManager.default.isExecutableFile(atPath: whisperServerBinaryPath)
             || FileManager.default.isExecutableFile(atPath: whisperBinaryPath))
             && FileManager.default.fileExists(atPath: modelPath)
+    }
+
+    var canUseGemini: Bool {
+        provider == .gemini && hasGeminiAPIKey
+    }
+
+    var isReady: Bool {
+        canUseGemini || isLocalWhisperReady
+    }
+
+    var geminiCustomVocabularyList: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        if devVocabulary {
+            for term in Self.defaultGeminiVocabTerms {
+                let key = term.lowercased()
+                if seen.insert(key).inserted {
+                    out.append(term)
+                }
+            }
+        }
+        let userTerms = customVocabulary
+            .split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        for term in userTerms {
+            let key = term.lowercased()
+            if seen.insert(key).inserted {
+                out.append(term)
+            }
+        }
+        return Array(out.prefix(1000))
     }
 
     var activePrompt: String {
@@ -207,8 +279,54 @@ final class DictationManager: ObservableObject {
         self.pillPanel = DictationPillPanel(manager: self)
         Self.cleanupStaleTempRecordings()
         installRightCommandMonitors()
-        if enabled && isReady {
-            ensureServerRunning()
+        syncLocalServerLifecycle()
+        refreshHistoryCount()
+    }
+
+    func refreshHistoryCount() {
+        historyStore.fetchCount { [weak self] count in
+            Task { @MainActor [weak self] in
+                self?.historyCount = count
+            }
+        }
+    }
+
+    func setSaveHistory(_ value: Bool) {
+        saveHistory = value
+        UserDefaults.standard.set(value, forKey: Self.saveHistoryKey)
+    }
+
+    func setSaveAudioClips(_ value: Bool) {
+        saveAudioClips = value
+        UserDefaults.standard.set(value, forKey: Self.saveAudioClipsKey)
+    }
+
+    func revealHistoryInFinder() {
+        let url = FileManager.default.fileExists(atPath: DictationHistoryStore.databaseURL.path)
+            ? DictationHistoryStore.databaseURL
+            : DictationHistoryStore.appSupportDir
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func exportHistoryJSONL() {
+        let panel = NSSavePanel()
+        panel.title = "Export MyVoice Dictation History"
+        panel.nameFieldStringValue = "myvoice_history.jsonl"
+        panel.canCreateDirectories = true
+        panel.begin { [weak self] response in
+            guard response == .OK, let dest = panel.url, let self else { return }
+            self.historyStore.exportJSONL(to: dest) { [weak self] result in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    switch result {
+                    case .success(let rows):
+                        self.historyExportStatus = "Exported \(rows) interactions to \(dest.lastPathComponent)"
+                        NSWorkspace.shared.activateFileViewerSelecting([dest])
+                    case .failure(let err):
+                        self.historyExportStatus = "Export failed: \(err.localizedDescription)"
+                    }
+                }
+            }
         }
     }
 
@@ -232,14 +350,73 @@ final class DictationManager: ObservableObject {
         }
     }
 
+    /// Keeps `whisper-server` warm only when local Whisper is the active engine (saves ~1.85 GB RAM while Gemini Live is active;
+    /// local `whisper-cli` still handles automatic offline/error fallback seamlessly).
+    private func syncLocalServerLifecycle() {
+        if enabled && !canUseGemini && isLocalWhisperReady {
+            ensureServerRunning()
+        } else {
+            stopServer()
+        }
+    }
+
     func setEnabled(_ value: Bool) {
         enabled = value
         UserDefaults.standard.set(value, forKey: Self.enabledKey)
-        if value {
-            if isReady { ensureServerRunning() }
-        } else {
+        if !value {
             cancelRecording()
-            stopServer()
+        }
+        syncLocalServerLifecycle()
+    }
+
+    func setProvider(_ next: DictationProvider) {
+        provider = next
+        UserDefaults.standard.set(next.rawValue, forKey: Self.providerKey)
+        syncLocalServerLifecycle()
+    }
+
+    func setGeminiMode(_ next: GeminiTranscribeMode) {
+        geminiMode = next
+        UserDefaults.standard.set(next.rawValue, forKey: Self.geminiModeKey)
+    }
+
+    func saveGeminiAPIKey(_ raw: String) {
+        _ = GeminiAPIKeyStore.save(raw)
+        hasGeminiAPIKey = !GeminiAPIKeyStore.load().isEmpty
+        geminiTestStatus = nil
+        geminiTestSuccess = nil
+        syncLocalServerLifecycle()
+    }
+
+    func clearGeminiAPIKey() {
+        _ = GeminiAPIKeyStore.delete()
+        hasGeminiAPIKey = !GeminiAPIKeyStore.load().isEmpty
+        geminiTestStatus = nil
+        geminiTestSuccess = nil
+        syncLocalServerLifecycle()
+    }
+
+    func testGeminiConnection(draftKey: String? = nil) {
+        let candidate = (draftKey?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+            ?? GeminiAPIKeyStore.load()
+        isTestingGemini = true
+        geminiTestStatus = "Testing \(GeminiLiveTranscriber.modelID)…"
+        geminiTestSuccess = nil
+
+        Task { [weak self] in
+            let res = await GeminiLiveTranscriber.testConnection(apiKey: candidate)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isTestingGemini = false
+                switch res {
+                case .success:
+                    self.geminiTestSuccess = true
+                    self.geminiTestStatus = "Connected · \(GeminiLiveTranscriber.modelID)"
+                case .failure(let err):
+                    self.geminiTestSuccess = false
+                    self.geminiTestStatus = err.localizedDescription
+                }
+            }
         }
     }
 
@@ -498,10 +675,10 @@ final class DictationManager: ObservableObject {
         dismissTask?.cancel()
 
         guard isReady else {
-            showTransientState(.error("Whisper binary or model missing"))
+            showTransientState(.error("Add Gemini API key or local Whisper model"))
             return
         }
-        ensureServerRunning()
+        syncLocalServerLifecycle()
 
         let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         switch authStatus {
@@ -568,7 +745,56 @@ final class DictationManager: ObservableObject {
         self.audioFile = outFile
         self.recordingURL = wavURL
 
+        // Start Google Gemini Live streaming session if configured; keep local WAV recording active as automatic backup.
+        geminiTranscriber?.cancel()
+        geminiTranscriber = nil
+        usingBackupEngine = false
+
+        var activeGeminiSession: GeminiLiveTranscriber? = nil
+        if canUseGemini {
+            let apiKey = GeminiAPIKeyStore.load()
+            if !apiKey.isEmpty {
+                let vocab = geminiCustomVocabularyList
+                let session = GeminiLiveTranscriber(
+                    apiKey: apiKey,
+                    language: language,
+                    mode: geminiMode,
+                    customVocabulary: vocab,
+                    onUpdate: { [weak self] rawText in
+                        Task { @MainActor [weak self] in
+                            guard let self, case .recording = self.state else { return }
+                            let cleaned = TranscriptPostProcessor.process(
+                                Self.cleanTranscript(rawText),
+                                devVocabulary: self.devVocabulary,
+                                customVocabulary: self.customVocabulary,
+                                customReplacements: self.customReplacements
+                            )
+                            if !cleaned.isEmpty && cleaned != self.liveTranscript {
+                                self.liveTranscript = cleaned
+                            }
+                        }
+                    },
+                    onFailure: { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            guard let self, case .recording = self.state else { return }
+                            self.geminiTranscriber = nil
+                            self.usingBackupEngine = true
+                            if self.isLocalWhisperReady {
+                                self.ensureServerRunning()
+                                self.startLiveStreamingLoop()
+                            }
+                        }
+                    }
+                )
+                self.geminiTranscriber = session
+                activeGeminiSession = session
+            }
+        } else if provider == .gemini {
+            usingBackupEngine = true
+        }
+
         let pcmAccumulator = livePCMBuffer
+        let geminiTapRef = activeGeminiSession
         let ratio = 16_000.0 / inputFormat.sampleRate
         var reusableOutBuf = AVAudioPCMBuffer(
             pcmFormat: targetFormat,
@@ -607,6 +833,10 @@ final class DictationManager: ObservableObject {
                 if outBuf.frameLength > 0 {
                     try? outFile.write(from: outBuf)
                     pcmAccumulator.append(int16Buffer: outBuf)
+                    if let geminiTapRef, let ptr = outBuf.int16ChannelData?[0] {
+                        let byteCount = Int(outBuf.frameLength) * MemoryLayout<Int16>.size
+                        geminiTapRef.appendPCM(bytes: ptr, count: byteCount, hasSpeech: rms > 0.012)
+                    }
                 }
             }
 
@@ -625,6 +855,8 @@ final class DictationManager: ObservableObject {
             engine.prepare()
             try engine.start()
         } catch {
+            geminiTranscriber?.cancel()
+            geminiTranscriber = nil
             cleanupAudio(removeFile: true)
             showTransientState(.error("Mic start failed"))
             return
@@ -647,7 +879,9 @@ final class DictationManager: ObservableObject {
             }
         }
 
-        startLiveStreamingLoop()
+        if activeGeminiSession == nil {
+            startLiveStreamingLoop()
+        }
     }
 
     private func startLiveStreamingLoop() {
@@ -708,6 +942,9 @@ final class DictationManager: ObservableObject {
         elapsedTimer = nil
         liveStreamTask?.cancel()
         liveStreamTask = nil
+        geminiTranscriber?.cancel()
+        geminiTranscriber = nil
+        usingBackupEngine = false
         targetAppBeforeDictation = nil
         livePCMBuffer.reset()
         liveTranscript = ""
@@ -724,7 +961,11 @@ final class DictationManager: ObservableObject {
         liveStreamTask = nil
         isSpeaking = false
 
+        let activeGemini = geminiTranscriber
+        geminiTranscriber = nil
+
         guard let wavURL = recordingURL else {
+            activeGemini?.cancel()
             cancelRecording()
             return
         }
@@ -745,33 +986,88 @@ final class DictationManager: ObservableObject {
         targetAppBeforeDictation = nil
         let useServer = serverReady && serverPort > 0
         let port = serverPort
+        let localReady = isLocalWhisperReady
+        let startedAt = recordingStartTime
+        let stoppedAt = CFAbsoluteTimeGetCurrent()
+        let durationMs = max(0, Int((stoppedAt - startedAt) * 1000.0))
+        let requestedProvider = provider
+        let activeGeminiMode = geminiMode
+        let shouldSaveHistory = saveHistory
+        let shouldArchiveAudio = saveHistory && saveAudioClips
+        let targetAppName = targetApp?.localizedName ?? ""
+        let store = historyStore
 
         Task.detached(priority: .userInitiated) { [weak self] in
-            let wavData = try? Data(contentsOf: wavURL)
-            let result: Result<String, NSError>
-            if useServer, let wavData, !wavData.isEmpty {
-                let serverRes = await Self.transcribeViaServer(
-                    port: port,
-                    wavData: wavData,
-                    language: lang,
-                    prompt: prompt
-                )
-                if case .success = serverRes {
-                    result = serverRes
+            var result: Result<String, NSError>? = nil
+            var engineUsed = ""
+            var modeUsed = "local"
+            var usedBackup = (requestedProvider == .gemini && activeGemini == nil)
+
+            // 1. Primary: Google Gemini Live (`gemini-transcribe-live-1`)
+            if let activeGemini {
+                if let geminiText = await activeGemini.finish(timeoutSeconds: 2.5),
+                   !geminiText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    result = .success(geminiText)
+                    engineUsed = GeminiLiveTranscriber.modelID
+                    modeUsed = activeGeminiMode.rawValue
+                    usedBackup = false
                 } else {
-                    result = Self.runWhisperCLI(binary: bin, model: model, wavURL: wavURL, language: lang, prompt: prompt)
+                    usedBackup = true
                 }
-            } else {
-                result = Self.runWhisperCLI(binary: bin, model: model, wavURL: wavURL, language: lang, prompt: prompt)
             }
-            try? FileManager.default.removeItem(at: wavURL)
+
+            // 2. Automatic backup: Local Whisper (`whisper-server` or `whisper-cli`) on the locally recorded WAV
+            if result == nil {
+                if localReady {
+                    let wavData = try? Data(contentsOf: wavURL)
+                    if useServer, let wavData, !wavData.isEmpty {
+                        let serverRes = await Self.transcribeViaServer(
+                            port: port,
+                            wavData: wavData,
+                            language: lang,
+                            prompt: prompt
+                        )
+                        if case .success = serverRes {
+                            result = serverRes
+                            engineUsed = "whisper-server"
+                        } else {
+                            result = Self.runWhisperCLI(binary: bin, model: model, wavURL: wavURL, language: lang, prompt: prompt)
+                            engineUsed = "whisper-cli"
+                        }
+                    } else {
+                        result = Self.runWhisperCLI(binary: bin, model: model, wavURL: wavURL, language: lang, prompt: prompt)
+                        engineUsed = "whisper-cli"
+                    }
+                    modeUsed = "local"
+                } else {
+                    result = .failure(NSError(domain: "MycastDictation", code: 20, userInfo: [
+                        NSLocalizedDescriptionKey: "Gemini unavailable & no local Whisper backup"
+                    ]))
+                }
+            }
+
+            let latencyMs = max(0, Int((CFAbsoluteTimeGetCurrent() - stoppedAt) * 1000.0))
+            let archivedAudioPath: String?
+            if shouldArchiveAudio, case .success(let raw) = result, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                archivedAudioPath = DictationHistoryStore.archiveAudioClip(from: wavURL)
+            } else {
+                archivedAudioPath = nil
+                try? FileManager.default.removeItem(at: wavURL)
+            }
+
+            let finalResult = result ?? .success("")
+            let capturedEngine = engineUsed
+            let capturedMode = modeUsed
+            let capturedUsedBackup = usedBackup
 
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                switch result {
+                self.usingBackupEngine = false
+                switch finalResult {
                 case .success(let rawText):
+                    let rawClean = Self.cleanTranscript(rawText)
                     let cleaned = TranscriptPostProcessor.process(
-                        Self.cleanTranscript(rawText),
+                        rawClean,
                         devVocabulary: self.devVocabulary,
                         customVocabulary: self.customVocabulary,
                         customReplacements: self.customReplacements
@@ -780,6 +1076,26 @@ final class DictationManager: ObservableObject {
                         self.liveTranscript = ""
                         self.showTransientState(.error("No speech detected"))
                         return
+                    }
+                    if shouldSaveHistory {
+                        let entry = DictationInteractionRecord(
+                            createdAt: ISO8601DateFormatter().string(from: Date()),
+                            engine: capturedEngine,
+                            mode: capturedMode,
+                            language: lang,
+                            usedBackup: capturedUsedBackup,
+                            durationMs: durationMs,
+                            latencyMs: latencyMs,
+                            rawTranscript: rawClean,
+                            finalTranscript: cleaned,
+                            targetApp: targetAppName,
+                            audioPath: archivedAudioPath
+                        )
+                        store.record(entry) { [weak self] newCount in
+                            Task { @MainActor [weak self] in
+                                self?.historyCount = newCount
+                            }
+                        }
                     }
                     self.liveTranscript = cleaned
                     self.clipboardMonitor.writeToPasteboard(cleaned, suppressRecord: false)

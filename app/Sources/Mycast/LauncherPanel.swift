@@ -162,4 +162,31 @@ final class LauncherPanel: NSPanel {
         let y = sf.midY - frame.height / 2
         setFrameOrigin(NSPoint(x: round(x), y: round(y)))
     }
+
+    /// Explicitly assigns AppKit first responder to the search `NSTextField` so typing works
+    /// immediately on every open without clicking (avoids `.nonactivatingPanel` + `@FocusState` desync).
+    func focusSearchField() {
+        guard let root = contentView else { return }
+        if let field = Self.findEditableTextField(in: root) {
+            if firstResponder !== field.currentEditor() {
+                makeFirstResponder(field)
+            }
+            if let editor = firstResponder as? NSTextView {
+                let len = (editor.string as NSString).length
+                editor.setSelectedRange(NSRange(location: len, length: 0))
+            }
+        }
+    }
+
+    private static func findEditableTextField(in view: NSView) -> NSTextField? {
+        if let tf = view as? NSTextField, tf.isEditable, tf.isEnabled, !tf.isHiddenOrHasHiddenAncestor {
+            return tf
+        }
+        for sub in view.subviews {
+            if let found = findEditableTextField(in: sub) {
+                return found
+            }
+        }
+        return nil
+    }
 }

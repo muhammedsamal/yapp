@@ -92,6 +92,10 @@ struct LauncherView: View {
         .onAppear {
             isSearchFocused = true
         }
+        .onChange(of: vm.focusSearchNonce) { _, _ in
+            isSearchFocused = true
+            DispatchQueue.main.async { isSearchFocused = true }
+        }
         .onChange(of: vm.showActionsMenu) { _, isOpen in
             if !isOpen {
                 DispatchQueue.main.async { isSearchFocused = true }

@@ -54,6 +54,7 @@ final class LauncherViewModel: ObservableObject {
     @Published var renamingURL: URL? = nil
     @Published var renameDraft: String = ""
     @Published var uninstallPreview: UninstallPreview? = nil
+    @Published var focusSearchNonce: Int = 0
 
     let core: CoreBridge
     let windowManager: WindowManager
@@ -119,6 +120,7 @@ final class LauncherViewModel: ObservableObject {
         }
         performSearch()
         refreshMeta()
+        focusSearchNonce &+= 1
     }
 
     private var folderStack: [String] = []
@@ -287,6 +289,7 @@ final class LauncherViewModel: ObservableObject {
 
     func closeMediaConverter() {
         showMediaConverter = false
+        focusSearchNonce &+= 1
     }
 
     func openSystemMonitor(tab: SystemMonitorTab = .overview) {
@@ -301,6 +304,7 @@ final class LauncherViewModel: ObservableObject {
         showSystemMonitor = false
         systemMonitorFilter = ""
         systemMonitor.detailedMode = false
+        focusSearchNonce &+= 1
     }
 
     func moveSystemMonitorTab(delta: Int) {
@@ -550,6 +554,7 @@ final class LauncherViewModel: ObservableObject {
         core.deleteClipboard(id: id)
         performSearch()
         refreshMeta()
+        focusSearchNonce &+= 1
     }
 
     func previewImage(for path: String) -> NSImage? {

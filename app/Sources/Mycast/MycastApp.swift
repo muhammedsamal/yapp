@@ -466,6 +466,12 @@ final class MycastApp: NSObject, NSApplicationDelegate {
         // Keep the frontmost app active (no gray traffic lights, preserves window focus for tiling/paste)
         panel.orderFrontRegardless()
         panel.makeKey()
+        panel.focusSearchField()
+        DispatchQueue.main.async { [weak panel] in
+            guard let panel, panel.isVisible else { return }
+            if !panel.isKeyWindow { panel.makeKey() }
+            panel.focusSearchField()
+        }
     }
 
     func hideLauncher() {
