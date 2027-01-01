@@ -23,7 +23,7 @@ Local-first native macOS launcher & productivity suite — **self-contained Rust
 curl -fsSL https://raw.githubusercontent.com/muhammedsamal/yapp/main/scripts/install.sh | bash
 ```
 
-Or download **`Yapp-v0.1.0-arm64.zip`** manually from [Releases](https://github.com/muhammedsamal/yapp/releases/latest), drag `Yapp.app` to `/Applications/`, and run `xattr -cr /Applications/Yapp.app` once (unsigned/not notarized).
+Or download **`Yapp-v0.2.0-arm64.zip`** manually from [Releases](https://github.com/muhammedsamal/yapp/releases/latest), drag `Yapp.app` to `/Applications/`, and run `xattr -cr /Applications/Yapp.app` once (unsigned/not notarized).
 
 ### Build from Source
 

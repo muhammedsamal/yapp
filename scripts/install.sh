@@ -4,7 +4,7 @@ set -euo pipefail
 REPO="muhammedsamal/yapp"
 APP_NAME="Yapp.app"
 INSTALL_DIR="/Applications"
-FALLBACK_URL="https://github.com/${REPO}/releases/download/v0.1.0/Yapp-v0.1.0-arm64.zip"
+FALLBACK_URL="https://github.com/${REPO}/releases/download/v0.2.0/Yapp-v0.2.0-arm64.zip"
 
 if [ "$(uname -s)" != "Darwin" ]; then
     echo "Error: Yapp requires macOS." >&2

@@ -993,7 +993,7 @@ struct SettingsRootView: View {
 
     private var aboutBody: some View {
         SettingsCard {
-            SettingsRow(title: "Version", subtitle: "Yapp 0.1.0 (SwiftUI + AppKit + Rust Static Core)") {
+            SettingsRow(title: "Version", subtitle: "Yapp 0.2.0 (SwiftUI + AppKit + Rust Static Core)") {
                 Text("arm64")
                     .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.secondary)
