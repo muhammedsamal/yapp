@@ -1,18 +1,20 @@
 import Foundation
 import Security
 
-/// Transcription backend preference: Google Gemini Live (`gemini-transcribe-live-1`) by default,
-/// with automatic local Whisper fallback if offline, unconfigured, or on any cloud error.
+/// The user's default dictation engine. Only `.gemini` sends audio off the Mac.
 enum DictationProvider: String, CaseIterable, Identifiable {
-    case gemini = "gemini"
-    case local = "local"
+    case tinyasr
+    case gemini
+    /// Raw value predates TinyASR; kept so saved preferences still resolve.
+    case whisper = "local"
 
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
+        case .tinyasr: return "TinyASR"
         case .gemini: return "Google Gemini"
-        case .local: return "Local Whisper"
+        case .whisper: return "Whisper"
         }
     }
 }

@@ -8,6 +8,9 @@ description = "High-performance Rust search, indexing, calculator, and storage c
 name = "yapp_core"
 crate-type = ["staticlib", "rlib"]
 
+[dependencies]
+tinyasr = { path = "vendor/tinyasr" }
+
 [profile.release]
 opt-level = 3
 lto = true

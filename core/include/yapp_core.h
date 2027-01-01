@@ -2,6 +2,7 @@
 #define YAPP_CORE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -67,6 +68,29 @@ bool yapp_upsert_command_binding(
     const char *hotkey
 );
 bool yapp_delete_command_binding(const YappEngine *engine, const char *target_id);
+
+/* Offline Speech-to-Text (TinyASR) */
+typedef struct YappAsrModels YappAsrModels;
+typedef struct YappAsrSession YappAsrSession;
+
+YappAsrModels *yapp_asr_load(
+    const char *asr_path,
+    const char *vad_path,
+    const char *para_path,
+    uint32_t threads,
+    char **err_out
+);
+void yapp_asr_free(YappAsrModels *models);
+
+YappAsrSession *yapp_asr_session_new(
+    const YappAsrModels *models,
+    const char *lang,
+    const char *context_phrases,
+    char **err_out
+);
+char *yapp_asr_session_push(YappAsrSession *session, const float *samples, size_t len);
+char *yapp_asr_session_finish(YappAsrSession *session);
+void yapp_asr_session_free(YappAsrSession *session);
 
 #ifdef __cplusplus
 }

@@ -73,7 +73,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .calendar: return "Show your next upcoming Apple Calendar event at the top of the launcher."
         case .calculator: return "Instant math, percentages, hex/binary, and unit conversions."
         case .clipboard: return "Search for text, links, and code you copied earlier and paste it again."
-        case .dictation: return "Offline Whisper.cpp Metal voice-to-text triggered by Right ⌘ tap."
+        case .dictation: return "Voice-to-text with TinyASR, Google Gemini, or Whisper, triggered by Right ⌘ tap."
         case .screenshots: return "Capture, annotate, copy, and save screenshots natively."
         case .fileSearch: return "Parallel Rust background indexer for sub-millisecond file lookup."
         case .quicklinks: return "Jump straight into web searches using short keywords."
@@ -1152,6 +1152,22 @@ private struct DictationSettingsBody: View {
     @State private var ruleFromDraft: String = ""
     @State private var ruleToDraft: String = ""
 
+    private var engineSubtitle: String {
+        switch dictation.provider {
+        case .tinyasr: return "Offline and lightweight; audio stays on this Mac"
+        case .gemini: return "Streams audio to Google; falls back to an installed offline engine if it fails"
+        case .whisper: return "Offline whisper.cpp; audio stays on this Mac, uses more memory"
+        }
+    }
+
+    private var languageSubtitle: String {
+        switch dictation.provider {
+        case .tinyasr: return "Pack: \(dictation.selectedLanguage.pack).tzf (~32 MB offline INT4 Zipformer)"
+        case .gemini: return "Gemini uses English, or auto-detects for every other choice"
+        case .whisper: return "Choose the spoken language or detect it automatically"
+        }
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             SettingsCard {
@@ -1164,16 +1180,12 @@ private struct DictationSettingsBody: View {
                     .toggleStyle(.switch)
                 }
                 SettingsDivider()
-                SettingsRow(
-                    title: "Speech Engine",
-                    subtitle: "Google Gemini (gemini-transcribe-live-1) is primary; Local Whisper automatically runs as offline backup"
-                ) {
+                SettingsRow(title: "Default Speech Engine", subtitle: engineSubtitle) {
                     HStack(spacing: 6) {
-                        DarkPillButton("Google Gemini", active: dictation.provider == .gemini) {
-                            dictation.setProvider(.gemini)
-                        }
-                        DarkPillButton("Local Whisper", active: dictation.provider == .local) {
-                            dictation.setProvider(.local)
+                        ForEach(DictationProvider.allCases) { engine in
+                            DarkPillButton(engine.displayName, active: dictation.provider == engine) {
+                                dictation.setProvider(engine)
+                            }
                         }
                     }
                 }
@@ -1186,7 +1198,7 @@ private struct DictationSettingsBody: View {
                                     .font(.system(size: 13.5))
                                 Text(dictation.hasGeminiAPIKey
                                     ? "Stored securely in macOS Keychain · active for real-time streaming"
-                                    : "Paste your AI Studio key (Free tier or Google AI Ultra credits) — using Local Whisper backup until set")
+                                    : "Paste your AI Studio key (Free tier or Google AI Ultra credits) — uses an installed offline engine until set")
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.secondary.opacity(0.78))
                             }
@@ -1264,22 +1276,30 @@ private struct DictationSettingsBody: View {
                     .toggleStyle(.switch)
                 }
                 SettingsDivider()
-                SettingsRow(title: "Language", subtitle: "English (fastest) or automatic language detection") {
-                    HStack(spacing: 6) {
-                        DarkPillButton("English", active: dictation.language == "en") {
-                            dictation.setLanguage("en")
+                SettingsRow(
+                    title: "Language",
+                    subtitle: languageSubtitle
+                ) {
+                    Picker("", selection: Binding(
+                        get: { dictation.provider == .tinyasr ? dictation.selectedLanguage.code : dictation.language },
+                        set: { dictation.setLanguage($0) }
+                    )) {
+                        if dictation.provider != .tinyasr {
+                            Text("Auto-detect").tag("auto")
                         }
-                        DarkPillButton("Auto", active: dictation.language == "auto") {
-                            dictation.setLanguage("auto")
+                        ForEach(TinyASRLanguage.all) { lang in
+                            Text(lang.name).tag(lang.code)
                         }
                     }
+                    .labelsHidden()
+                    .frame(width: 150)
                 }
             }
 
             SettingsCard {
                 SettingsRow(
                     title: "Software Engineering Vocabulary & Auto-Casing",
-                    subtitle: "Biases Whisper and auto-corrects ~200+ dev terms & mishearings (TypeScript, SwiftUI, PostgreSQL, kubectl, SQLite, GraphQL, vibe-coded)"
+                    subtitle: "Guides the selected engine and auto-corrects ~200+ dev terms (TypeScript, SwiftUI, PostgreSQL, kubectl, SQLite, GraphQL)"
                 ) {
                     Toggle("", isOn: Binding(
                         get: { dictation.devVocabulary },
@@ -1395,16 +1415,57 @@ private struct DictationSettingsBody: View {
             }
 
             SettingsCard {
-                SettingsRow(title: "Active Engine", subtitle: dictation.canUseGemini ? "Google \(GeminiLiveTranscriber.modelID) (WebSocket)" : "Local Whisper (Metal GPU)") {
-                    Text(dictation.canUseGemini ? "Gemini Live" : (dictation.serverReady ? "Warm · Metal GPU" : "Local Backup"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle((dictation.canUseGemini || dictation.serverReady) ? .green : .secondary)
+                SettingsRow(
+                    title: "TinyASR",
+                    subtitle: "Telegram TinyASR · In-Process Rust INT4 + Silero VAD (Apache 2.0)"
+                ) {
+                    if dictation.isDownloadingModel {
+                        Text("\(Int(dictation.downloadProgress * 100))%")
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    } else if dictation.modelLoaded {
+                        Text("Loaded · Offline")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.green)
+                    } else if dictation.isModelDownloaded && dictation.provider != .tinyasr {
+                        Text("Ready")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.green)
+                    } else if dictation.isModelDownloaded {
+                        DarkPillButton("Load") {
+                            Task { await dictation.preloadModelIfPresent() }
+                        }
+                    } else {
+                        DarkPillButton("Download (~34 MB)") {
+                            dictation.downloadSelectedModel()
+                        }
+                    }
+                }
+                if dictation.isDownloadingModel {
+                    ProgressView(value: dictation.downloadProgress)
+                        .progressViewStyle(.linear)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
                 }
                 SettingsDivider()
-                SettingsRow(title: "Local Whisper Backup", subtitle: dictation.modelPath) {
-                    Text(dictation.isLocalWhisperReady ? (dictation.canUseGemini ? "Armed (On-Demand)" : (dictation.serverReady ? "Warm · Metal GPU" : "Ready")) : "Missing")
+                SettingsRow(
+                    title: "TinyASR Model",
+                    subtitle: dictation.downloadStatus ?? dictation.asrModelURL.path
+                ) {
+                    Text(dictation.isModelDownloaded ? "Downloaded" : "Not Installed")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(dictation.isLocalWhisperReady ? .green : .orange)
+                        .foregroundStyle(dictation.isModelDownloaded ? .green : .orange)
+                }
+                SettingsDivider()
+                SettingsRow(
+                    title: "Whisper",
+                    subtitle: dictation.isWhisperInstalled
+                        ? dictation.whisperModelPath
+                        : "Run `brew install whisper-cpp`, then put ggml-large-v3-turbo.bin in ~/Library/Application Support/Yapp/models/"
+                ) {
+                    Text(dictation.whisperServerReady ? "Loaded · Offline" : (dictation.isWhisperInstalled ? "Ready" : "Not Installed"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(dictation.isWhisperInstalled ? .green : .orange)
                 }
             }
         }

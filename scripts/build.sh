@@ -63,6 +63,9 @@ SIGN_ID="${SIGN_IDENTITY:--}"
 if [ "$SIGN_ID" = "-" ]; then
     if security find-identity -v -p codesigning 2>/dev/null | grep -q '"Yapp Dev"'; then
         SIGN_ID="Yapp Dev"
+    # Pre-rename certificate: existing macOS permission grants are tied to it.
+    elif security find-identity -v -p codesigning 2>/dev/null | grep -q '"Mycast Dev"'; then
+        SIGN_ID="Mycast Dev"
     elif APPLE_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development:[^"]*\)".*/\1/p' | head -n 1)" && [ -n "$APPLE_ID" ]; then
         SIGN_ID="$APPLE_ID"
     fi

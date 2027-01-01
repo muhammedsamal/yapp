@@ -1,6 +1,6 @@
 import AVFoundation
 import AppKit
-import Darwin
+import CYappCore
 import Foundation
 
 enum DictationState: Equatable {
@@ -9,6 +9,178 @@ enum DictationState: Equatable {
     case transcribing
     case copied(preview: String)
     case error(String)
+}
+
+struct TinyASRLanguage: Identifiable, Equatable {
+    let code: String
+    let name: String
+    let pack: String
+
+    var id: String { code }
+
+    static let all: [TinyASRLanguage] = [
+        TinyASRLanguage(code: "en", name: "English", pack: "en-es-it-pt"),
+        TinyASRLanguage(code: "es", name: "Spanish", pack: "en-es-it-pt"),
+        TinyASRLanguage(code: "it", name: "Italian", pack: "en-es-it-pt"),
+        TinyASRLanguage(code: "pt", name: "Portuguese", pack: "en-es-it-pt"),
+        TinyASRLanguage(code: "fr", name: "French", pack: "fr-de"),
+        TinyASRLanguage(code: "de", name: "German", pack: "fr-de"),
+        TinyASRLanguage(code: "ru", name: "Russian", pack: "en-ru-uk"),
+        TinyASRLanguage(code: "uk", name: "Ukrainian", pack: "en-ru-uk"),
+        TinyASRLanguage(code: "hi", name: "Hindi", pack: "hi-mr-ur"),
+        TinyASRLanguage(code: "ja", name: "Japanese", pack: "ja"),
+        TinyASRLanguage(code: "ko", name: "Korean", pack: "ko"),
+        TinyASRLanguage(code: "zh", name: "Chinese", pack: "zh"),
+        TinyASRLanguage(code: "ar", name: "Arabic", pack: "ar"),
+        TinyASRLanguage(code: "nl", name: "Dutch", pack: "nl-sv-no-da-is-af"),
+        TinyASRLanguage(code: "tr", name: "Turkish", pack: "tr-az"),
+        TinyASRLanguage(code: "vi", name: "Vietnamese", pack: "vi"),
+        TinyASRLanguage(code: "pl", name: "Polish", pack: "pl-cs-sk")
+    ]
+
+    static func resolve(_ code: String) -> TinyASRLanguage {
+        all.first(where: { $0.code == code }) ?? all[0]
+    }
+}
+
+/// Serialized wrapper around the Rust TinyASR FFI handles (`YappAsrModels` & `YappAsrSession`).
+private final class TinyASRRuntime: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "dev.yapp.tinyasr", qos: .userInitiated)
+    private var modelsPtr: OpaquePointer?
+    private var loadedPack: String?
+    private var sessionPtr: OpaquePointer?
+
+    deinit {
+        if let s = sessionPtr { yapp_asr_session_free(s) }
+        if let m = modelsPtr { yapp_asr_free(m) }
+    }
+
+    func load(pack: String, asrPath: String, vadPath: String, threads: UInt32 = 4) async -> Result<Void, Error> {
+        await withCheckedContinuation { cont in
+            queue.async {
+                if self.modelsPtr != nil && self.loadedPack == pack {
+                    cont.resume(returning: .success(()))
+                    return
+                }
+                if let s = self.sessionPtr {
+                    yapp_asr_session_free(s)
+                    self.sessionPtr = nil
+                }
+                if let m = self.modelsPtr {
+                    yapp_asr_free(m)
+                    self.modelsPtr = nil
+                    self.loadedPack = nil
+                }
+                var errPtr: UnsafeMutablePointer<CChar>?
+                let ptr = yapp_asr_load(asrPath, vadPath, nil, threads, &errPtr)
+                if let ptr {
+                    self.modelsPtr = ptr
+                    self.loadedPack = pack
+                    cont.resume(returning: .success(()))
+                } else {
+                    let msg: String
+                    if let errPtr {
+                        msg = String(cString: errPtr)
+                        yapp_free_string(errPtr)
+                    } else {
+                        msg = "Failed to load TinyASR model"
+                    }
+                    cont.resume(returning: .failure(NSError(
+                        domain: "YappTinyASR",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: msg]
+                    )))
+                }
+            }
+        }
+    }
+
+    func unload() {
+        queue.async {
+            if let s = self.sessionPtr {
+                yapp_asr_session_free(s)
+                self.sessionPtr = nil
+            }
+            if let m = self.modelsPtr {
+                yapp_asr_free(m)
+                self.modelsPtr = nil
+                self.loadedPack = nil
+            }
+        }
+    }
+
+    func startSession(lang: String, contextPhrases: String) -> String? {
+        queue.sync {
+            if let s = self.sessionPtr {
+                yapp_asr_session_free(s)
+                self.sessionPtr = nil
+            }
+            guard let modelsPtr else { return "TinyASR model not loaded" }
+            var errPtr: UnsafeMutablePointer<CChar>?
+            let s = contextPhrases.withCString { ctxPtr in
+                yapp_asr_session_new(modelsPtr, lang, ctxPtr, &errPtr)
+            }
+            if let s {
+                self.sessionPtr = s
+                return nil
+            }
+            if let errPtr {
+                let msg = String(cString: errPtr)
+                yapp_free_string(errPtr)
+                return msg
+            }
+            return "Failed to start TinyASR session"
+        }
+    }
+
+    func pushAsync(_ samples: [Float], onText: @escaping @Sendable (String) -> Void) {
+        guard !samples.isEmpty else { return }
+        queue.async {
+            guard let s = self.sessionPtr else { return }
+            let raw = samples.withUnsafeBufferPointer { buf -> UnsafeMutablePointer<CChar>? in
+                guard let base = buf.baseAddress else { return nil }
+                return yapp_asr_session_push(s, base, buf.count)
+            }
+            if let raw {
+                let text = String(cString: raw)
+                yapp_free_string(raw)
+                onText(text)
+            }
+        }
+    }
+
+    func finish(trailingSamples: [Float]) async -> String {
+        await withCheckedContinuation { cont in
+            queue.async {
+                guard let s = self.sessionPtr else {
+                    cont.resume(returning: "")
+                    return
+                }
+                if !trailingSamples.isEmpty {
+                    let raw = trailingSamples.withUnsafeBufferPointer { buf -> UnsafeMutablePointer<CChar>? in
+                        guard let base = buf.baseAddress else { return nil }
+                        return yapp_asr_session_push(s, base, buf.count)
+                    }
+                    if let raw { yapp_free_string(raw) }
+                }
+                let finalPtr = yapp_asr_session_finish(s)
+                let text = finalPtr.map { String(cString: $0) } ?? ""
+                if let finalPtr { yapp_free_string(finalPtr) }
+                yapp_asr_session_free(s)
+                self.sessionPtr = nil
+                cont.resume(returning: text)
+            }
+        }
+    }
+
+    func cancelSession() {
+        queue.async {
+            if let s = self.sessionPtr {
+                yapp_asr_session_free(s)
+                self.sessionPtr = nil
+            }
+        }
+    }
 }
 
 /// Thread-safe raw 16kHz mono Int16 PCM accumulator used for real-time live streaming previews.
@@ -29,6 +201,10 @@ private final class LivePCMBuffer: @unchecked Sendable {
         lock.lock()
         bytes.append(UnsafeBufferPointer(start: UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self), count: byteCount))
         lock.unlock()
+    }
+
+    var data: Data {
+        lock.withLock { bytes }
     }
 
     /// Returns a WAV snapshot (44-byte RIFF header + PCM) of the accumulated audio (capped to the latest 28s for speed).
@@ -81,8 +257,48 @@ private final class LivePCMBuffer: @unchecked Sendable {
     }
 }
 
-/// Real-time dictation engine (MyVoice): Google Gemini Live (`gemini-transcribe-live-1`) by default,
-/// with seamless automatic fallback to local Whisper.cpp (`whisper-server` / `whisper-cli`) when offline or unconfigured.
+/// Thread-safe accumulator converting 16 kHz mono Int16 samples into Float32 ~100 ms chunks for TinyASR streaming.
+private final class FloatChunkAccumulator: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer: [Float] = []
+    private let chunkSize: Int
+
+    init(chunkSize: Int = 1600) {
+        self.chunkSize = chunkSize
+        self.buffer.reserveCapacity(chunkSize * 2)
+    }
+
+    func reset() {
+        lock.lock()
+        buffer.removeAll(keepingCapacity: true)
+        lock.unlock()
+    }
+
+    func append(_ ptr: UnsafePointer<Int16>, count: Int) -> [Float]? {
+        guard count > 0 else { return nil }
+        lock.lock()
+        buffer.append(contentsOf: UnsafeBufferPointer(start: ptr, count: count).lazy.map { Float($0) / 32_768 })
+        guard buffer.count >= chunkSize else {
+            lock.unlock()
+            return nil
+        }
+        let out = buffer
+        buffer.removeAll(keepingCapacity: true)
+        lock.unlock()
+        return out
+    }
+
+    func drain() -> [Float] {
+        lock.lock()
+        let out = buffer
+        buffer.removeAll(keepingCapacity: true)
+        lock.unlock()
+        return out
+    }
+}
+
+/// Real-time dictation (MyVoice) on the user's chosen engine: TinyASR (default), Whisper, or Google Gemini Live.
+/// Gemini falls back to an installed offline engine; offline engines never fall back to the cloud.
 @MainActor
 final class DictationManager: ObservableObject {
     private static let enabledKey = "yapp.dictation.enabled"
@@ -97,10 +313,24 @@ final class DictationManager: ObservableObject {
     private static let saveHistoryKey = "yapp.dictation.saveHistory"
     private static let saveAudioClipsKey = "yapp.dictation.saveAudioClips"
 
+    private static let hfBaseURL = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
+
+    private static let defaultDevContextTerms: [String] = [
+        "TypeScript", "JavaScript", "React", "Next.js", "Tailwind", "Vite",
+        "Node.js", "pnpm", "npm", "npx", "Zod", "Rust", "Cargo", "Swift", "SwiftUI", "AppKit",
+        "CoreML", "AVFoundation", "Python", "FastAPI", "SQLite", "PostgreSQL",
+        "MongoDB", "DynamoDB", "DuckDB", "Supabase", "Firebase", "Redis", "GraphQL",
+        "WebSocket", "WebRTC", "WebAssembly", "OAuth", "JWT", "gRPC", "Docker",
+        "Kubernetes", "kubectl", "Terraform", "AWS", "GCP", "Cloudflare", "Vercel",
+        "GitHub", "GitLab", "FFI", "MCP", "SDK", "JSON", "YAML", "TOML", "SQL",
+        "Metal", "Xcode", "Homebrew", "zsh", "macOS", "FFmpeg", "OCR", "TinyASR",
+        "Yapp", "Raycast", "Ghostty", "Tailscale", "tldraw", "Remotion", "Prisma", "Drizzle"
+    ]
+
     /// Natural-prose prompt so Whisper preserves normal sentence casing/punctuation while biasing SWE terms.
     /// (All-caps acronym lists with `--carry-initial-prompt` cause large-v3-turbo to collapse into ALL CAPS on long speech;
     /// `TranscriptPostProcessor` handles canonical casing for ~200+ dev acronyms and custom words locally.)
-    static let defaultDevVocabulary = "Software engineering discussion about TypeScript, React, Next.js, Rust, SwiftUI, AppKit, Python, SQLite, PostgreSQL, Docker, Kubernetes, GraphQL, WebSocket, and macOS."
+    private static let defaultDevVocabulary = "Software engineering discussion about TypeScript, React, Next.js, Rust, SwiftUI, AppKit, Python, SQLite, PostgreSQL, Docker, Kubernetes, GraphQL, WebSocket, and macOS."
 
     /// High-signal software engineering vocabulary passed natively to Gemini Live (`customVocabulary`, up to 1,000 terms).
     private static let defaultGeminiVocabTerms: [String] = [
@@ -120,10 +350,9 @@ final class DictationManager: ObservableObject {
     @Published var state: DictationState = .idle
     @Published var liveTranscript: String = ""
     @Published var isSpeaking: Bool = false
-    @Published var serverReady: Bool = false
     @Published var provider: DictationProvider = DictationProvider(
         rawValue: UserDefaults.standard.string(forKey: providerKey) ?? ""
-    ) ?? .gemini
+    ) ?? .tinyasr
     @Published var geminiMode: GeminiTranscribeMode = GeminiTranscribeMode(
         rawValue: UserDefaults.standard.string(forKey: geminiModeKey) ?? ""
     ) ?? .smart
@@ -131,7 +360,11 @@ final class DictationManager: ObservableObject {
     @Published var isTestingGemini: Bool = false
     @Published var geminiTestStatus: String? = nil
     @Published var geminiTestSuccess: Bool? = nil
-    @Published var usingBackupEngine: Bool = false
+    @Published var whisperServerReady: Bool = false
+    @Published var modelLoaded: Bool = false
+    @Published var isDownloadingModel: Bool = false
+    @Published var downloadProgress: Double = 0
+    @Published var downloadStatus: String? = nil
     @Published var saveHistory: Bool = UserDefaults.standard.object(forKey: saveHistoryKey) == nil
         ? true
         : UserDefaults.standard.bool(forKey: saveHistoryKey)
@@ -147,6 +380,7 @@ final class DictationManager: ObservableObject {
     @Published var soundEffects: Bool = UserDefaults.standard.object(forKey: soundsKey) == nil
         ? true
         : UserDefaults.standard.bool(forKey: soundsKey)
+    /// A `TinyASRLanguage` code, or "auto" (Gemini and Whisper only; TinyASR treats it as English).
     @Published var language: String = UserDefaults.standard.string(forKey: languageKey) ?? "en"
     @Published var devVocabulary: Bool = UserDefaults.standard.object(forKey: devVocabKey) == nil
         ? true
@@ -162,6 +396,20 @@ final class DictationManager: ObservableObject {
 
     private let clipboardMonitor: ClipboardMonitor
     private var pillPanel: DictationPillPanel?
+    private let runtime = TinyASRRuntime()
+    private let historyStore = DictationHistoryStore()
+    private let chunkAccumulator = FloatChunkAccumulator(chunkSize: 1600)
+    private let livePCMBuffer = LivePCMBuffer()
+    private lazy var whisper = WhisperTranscriber { [weak self] ready in
+        self?.whisperServerReady = ready
+    }
+    private var geminiTranscriber: GeminiLiveTranscriber?
+    private var liveStreamTask: Task<Void, Never>?
+
+    // Engine and language of the recording in progress; Settings can change mid-recording.
+    private var recordingProvider: DictationProvider = .tinyasr
+    private var recordingLanguage = "en"
+    private var recordingStartedAsBackup = false
 
     // Right Command tap detector
     private var globalFlagsMonitor: Any?
@@ -172,96 +420,69 @@ final class DictationManager: ObservableObject {
     private var rightCmdCancelled = false
     private var rightCmdDownTime: CFAbsoluteTime = 0
 
-    // Warm whisper-server daemon (loopback 127.0.0.1 only; kept warm when local Whisper is primary)
-    private var serverProcess: Process?
-    private var serverPort: UInt16 = 0
-    private var serverHealthTask: Task<Void, Never>?
-
-    // Real-time Gemini Live WebSocket session
-    private var geminiTranscriber: GeminiLiveTranscriber?
-    private let historyStore = DictationHistoryStore()
-
-    // Audio capture & live streaming
+    // Audio capture
     private var audioEngine: AVAudioEngine?
     private var audioFile: AVAudioFile?
     private var recordingURL: URL?
     private var recordingStartTime: CFAbsoluteTime = 0
     private var elapsedTimer: Timer?
-    private var liveStreamTask: Task<Void, Never>?
     private var dismissTask: Task<Void, Never>?
     private var targetAppBeforeDictation: NSRunningApplication?
-    private let livePCMBuffer = LivePCMBuffer()
 
-    var whisperBinaryPath: String {
-        let candidates = [
-            "/opt/homebrew/bin/whisper-cli",
-            "/usr/local/bin/whisper-cli"
-        ]
-        return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) ?? "/opt/homebrew/bin/whisper-cli"
+    var selectedLanguage: TinyASRLanguage {
+        TinyASRLanguage.resolve(language)
     }
 
-    var whisperServerBinaryPath: String {
-        let candidates = [
-            "/opt/homebrew/bin/whisper-server",
-            "/usr/local/bin/whisper-server"
-        ]
-        return candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) ?? "/opt/homebrew/bin/whisper-server"
+    var modelsDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Yapp/models/tinyasr", isDirectory: true)
     }
 
-    var modelPath: String {
-        if let custom = UserDefaults.standard.string(forKey: "yapp.dictation.modelPath"),
-           !custom.isEmpty,
-           FileManager.default.fileExists(atPath: custom) {
-            return custom
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let defaultPath = "\(home)/Library/Application Support/Yapp/models/ggml-large-v3-turbo.bin"
-        let candidates = [
-            defaultPath,
-            "\(home)/Library/Application Support/Yapp/models/ggml-base.en.bin"
-        ]
-        return candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) ?? defaultPath
+    var asrModelURL: URL {
+        modelsDirectory.appendingPathComponent("\(selectedLanguage.pack).tzf")
     }
 
-    var isLocalWhisperReady: Bool {
-        (FileManager.default.isExecutableFile(atPath: whisperServerBinaryPath)
-            || FileManager.default.isExecutableFile(atPath: whisperBinaryPath))
-            && FileManager.default.fileExists(atPath: modelPath)
+    var vadModelURL: URL {
+        modelsDirectory.appendingPathComponent("silero_vad.onnx")
     }
+
+    var isModelDownloaded: Bool {
+        FileManager.default.fileExists(atPath: asrModelURL.path)
+            && FileManager.default.fileExists(atPath: vadModelURL.path)
+    }
+
+    var isWhisperInstalled: Bool { whisper.isInstalled }
+    var whisperModelPath: String { whisper.modelPath }
 
     var canUseGemini: Bool {
         provider == .gemini && hasGeminiAPIKey
     }
 
-    var isReady: Bool {
-        canUseGemini || isLocalWhisperReady
+    private var usesTinyASRDirectly: Bool {
+        provider == .tinyasr || (provider == .gemini && !hasGeminiAPIKey && !whisper.isInstalled)
     }
 
-    var geminiCustomVocabularyList: [String] {
-        var seen = Set<String>()
-        var out: [String] = []
-        if devVocabulary {
-            for term in Self.defaultGeminiVocabTerms {
-                let key = term.lowercased()
-                if seen.insert(key).inserted {
-                    out.append(term)
-                }
-            }
+    private var isBusy: Bool {
+        switch state {
+        case .recording, .transcribing: return true
+        case .idle, .copied, .error: return false
         }
+    }
+
+    private func vocabulary(_ builtIn: [String]) -> [String] {
         let userTerms = customVocabulary
             .split(whereSeparator: { $0 == "," || $0 == "\n" })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        for term in userTerms {
-            let key = term.lowercased()
-            if seen.insert(key).inserted {
-                out.append(term)
-            }
-        }
-        return Array(out.prefix(1000))
+        var seen = Set<String>()
+        return ((devVocabulary ? builtIn : []) + userTerms).filter { seen.insert($0.lowercased()).inserted }
     }
 
-    var activePrompt: String {
+    private var contextPhrasesString: String {
+        vocabulary(Self.defaultDevContextTerms).joined(separator: "\n")
+    }
+
+    private var whisperPrompt: String {
         var parts: [String] = []
         if devVocabulary {
             parts.append(Self.defaultDevVocabulary)
@@ -279,8 +500,28 @@ final class DictationManager: ObservableObject {
         self.pillPanel = DictationPillPanel(manager: self)
         Self.cleanupStaleTempRecordings()
         installRightCommandMonitors()
-        syncLocalServerLifecycle()
         refreshHistoryCount()
+        syncEngines()
+    }
+
+    /// Keeps only the selected engine warm. Skipped mid-dictation so a Settings change can't free the engine in use.
+    private func syncEngines() {
+        guard !isBusy else { return }
+        if enabled && usesTinyASRDirectly {
+            if isModelDownloaded {
+                Task { [weak self] in
+                    await self?.preloadModelIfPresent()
+                }
+            }
+        } else {
+            runtime.unload()
+            modelLoaded = false
+        }
+        if enabled && (provider == .whisper || (provider == .gemini && !hasGeminiAPIKey)) && whisper.isInstalled {
+            whisper.ensureServerRunning(language: language, prompt: whisperPrompt)
+        } else {
+            whisper.stop()
+        }
     }
 
     func refreshHistoryCount() {
@@ -332,7 +573,9 @@ final class DictationManager: ObservableObject {
 
     func shutdown() {
         cancelRecording()
-        stopServer()
+        runtime.unload()
+        whisper.stop()
+        modelLoaded = false
         for m in [globalFlagsMonitor, localFlagsMonitor, globalKeyMonitor, localKeyMonitor].compactMap({ $0 }) {
             NSEvent.removeMonitor(m)
         }
@@ -350,29 +593,19 @@ final class DictationManager: ObservableObject {
         }
     }
 
-    /// Keeps `whisper-server` warm only when local Whisper is the active engine (saves ~1.85 GB RAM while Gemini Live is active;
-    /// local `whisper-cli` still handles automatic offline/error fallback seamlessly).
-    private func syncLocalServerLifecycle() {
-        if enabled && !canUseGemini && isLocalWhisperReady {
-            ensureServerRunning()
-        } else {
-            stopServer()
-        }
-    }
-
     func setEnabled(_ value: Bool) {
         enabled = value
         UserDefaults.standard.set(value, forKey: Self.enabledKey)
         if !value {
             cancelRecording()
         }
-        syncLocalServerLifecycle()
+        syncEngines()
     }
 
     func setProvider(_ next: DictationProvider) {
         provider = next
         UserDefaults.standard.set(next.rawValue, forKey: Self.providerKey)
-        syncLocalServerLifecycle()
+        syncEngines()
     }
 
     func setGeminiMode(_ next: GeminiTranscribeMode) {
@@ -385,7 +618,7 @@ final class DictationManager: ObservableObject {
         hasGeminiAPIKey = !GeminiAPIKeyStore.load().isEmpty
         geminiTestStatus = nil
         geminiTestSuccess = nil
-        syncLocalServerLifecycle()
+        syncEngines()
     }
 
     func clearGeminiAPIKey() {
@@ -393,7 +626,7 @@ final class DictationManager: ObservableObject {
         hasGeminiAPIKey = !GeminiAPIKeyStore.load().isEmpty
         geminiTestStatus = nil
         geminiTestSuccess = nil
-        syncLocalServerLifecycle()
+        syncEngines()
     }
 
     func testGeminiConnection(draftKey: String? = nil) {
@@ -430,9 +663,12 @@ final class DictationManager: ObservableObject {
         UserDefaults.standard.set(value, forKey: Self.soundsKey)
     }
 
-    func setLanguage(_ value: String) {
-        language = value
-        UserDefaults.standard.set(value, forKey: Self.languageKey)
+    func setLanguage(_ code: String) {
+        language = code
+        UserDefaults.standard.set(code, forKey: Self.languageKey)
+        modelLoaded = false
+        downloadStatus = nil
+        syncEngines()
     }
 
     func setDevVocabulary(_ value: Bool) {
@@ -466,135 +702,142 @@ final class DictationManager: ObservableObject {
         }
     }
 
-    // MARK: - Warm Local whisper-server Daemon (127.0.0.1)
+    // MARK: - TinyASR Model Loading & Auto-Download
 
-    func ensureServerRunning() {
-        guard enabled,
-              FileManager.default.isExecutableFile(atPath: whisperServerBinaryPath),
-              FileManager.default.fileExists(atPath: modelPath) else {
-            return
-        }
-        if let proc = serverProcess, proc.isRunning {
-            return
-        }
-
-        let port = Self.pickFreeLocalPort()
-        serverPort = port
-        serverReady = false
-
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: whisperServerBinaryPath)
-        var args = [
-            "-m", modelPath,
-            "--host", "127.0.0.1",
-            "--port", "\(port)",
-            "-l", language,
-            "-nt",
-            "-sns",
-            "-t", "6"
-        ]
-        let prompt = activePrompt
-        if !prompt.isEmpty {
-            args.append(contentsOf: ["--prompt", prompt])
-        }
-        proc.arguments = args
-        proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        proc.terminationHandler = { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.serverReady = false
-                if self.serverProcess === proc {
-                    self.serverProcess = nil
-                }
-            }
-        }
-
-        do {
-            try proc.run()
-            serverProcess = proc
-        } catch {
-            serverProcess = nil
-            serverReady = false
-            return
-        }
-
-        serverHealthTask?.cancel()
-        serverHealthTask = Task { [weak self] in
-            for _ in 0..<40 {
-                guard !Task.isCancelled else { return }
-                if await Self.checkServerHealth(port: port) {
-                    await MainActor.run { [weak self] in
-                        guard let self, self.serverPort == port, self.serverProcess?.isRunning == true else { return }
-                        self.serverReady = true
-                    }
-                    return
-                }
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
-        }
-    }
-
-    func stopServer() {
-        serverHealthTask?.cancel()
-        serverHealthTask = nil
-        serverReady = false
-        if let proc = serverProcess {
-            proc.terminationHandler = nil
-            if proc.isRunning {
-                proc.terminate()
-            }
-            serverProcess = nil
-        }
-    }
-
-    private static func pickFreeLocalPort() -> UInt16 {
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return 18177 }
-        defer { Darwin.close(fd) }
-
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        addr.sin_port = 0
-
-        let bindOK = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
-            }
-        }
-        guard bindOK else { return 18177 }
-
-        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let nameOK = withUnsafeMutablePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.getsockname(fd, $0, &len) == 0
-            }
-        }
-        guard nameOK else { return 18177 }
-        return UInt16(bigEndian: addr.sin_port)
-    }
-
-    private nonisolated static let localSession: URLSession = {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.urlCache = nil
-        cfg.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        cfg.httpCookieAcceptPolicy = .never
-        cfg.httpShouldSetCookies = false
-        return URLSession(configuration: cfg)
-    }()
-
-    private nonisolated static func checkServerHealth(port: UInt16) async -> Bool {
-        guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return false }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 1.0
-        do {
-            let (_, resp) = try await localSession.data(for: req)
-            return (resp as? HTTPURLResponse)?.statusCode == 200
-        } catch {
+    @discardableResult
+    func preloadModelIfPresent() async -> Bool {
+        guard isModelDownloaded else {
+            modelLoaded = false
             return false
         }
+        let pack = selectedLanguage.pack
+        let res = await runtime.load(pack: pack, asrPath: asrModelURL.path, vadPath: vadModelURL.path, threads: 4)
+        // Settings may have changed while loading; that change started its own sync.
+        guard enabled, usesTinyASRDirectly, pack == selectedLanguage.pack else { return false }
+        switch res {
+        case .success:
+            modelLoaded = true
+            return true
+        case .failure(let err):
+            modelLoaded = false
+            downloadStatus = "Load failed: \(err.localizedDescription)"
+            return false
+        }
+    }
+
+    func downloadSelectedModel() {
+        guard !isDownloadingModel else { return }
+        let pack = selectedLanguage.pack
+        let langName = selectedLanguage.name
+        let dir = modelsDirectory
+        let vadDest = vadModelURL
+        let asrDest = asrModelURL
+
+        isDownloadingModel = true
+        downloadProgress = 0
+        downloadStatus = "Downloading TinyASR (\(langName))…"
+
+        Task { [weak self] in
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                if !FileManager.default.fileExists(atPath: vadDest.path) {
+                    try await Self.downloadAndGunzip(
+                        from: "\(Self.hfBaseURL)/silero_vad.onnx.gz",
+                        to: vadDest
+                    ) { [weak self] frac in
+                        Task { @MainActor in
+                            self?.downloadProgress = frac * 0.1
+                        }
+                    }
+                }
+                if !FileManager.default.fileExists(atPath: asrDest.path) {
+                    try await Self.downloadAndGunzip(
+                        from: "\(Self.hfBaseURL)/\(pack).tzf.gz",
+                        to: asrDest
+                    ) { [weak self] frac in
+                        Task { @MainActor in
+                            self?.downloadProgress = 0.1 + frac * 0.9
+                        }
+                    }
+                }
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isDownloadingModel = false
+                    self.downloadStatus = "Downloaded · \(pack).tzf"
+                    self.syncEngines()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isDownloadingModel = false
+                    self.downloadStatus = "Download failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private nonisolated static func downloadAndGunzip(
+        from urlString: String,
+        to dest: URL,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        guard let url = URL(string: urlString) else {
+            throw NSError(domain: "YappTinyASR", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid model URL"])
+        }
+        let (bytes, resp) = try await URLSession.shared.bytes(from: url)
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw NSError(domain: "YappTinyASR", code: 3, userInfo: [NSLocalizedDescriptionKey: "HTTP download error"])
+        }
+        let total = max(resp.expectedContentLength, 1)
+        let gzTmp = dest.deletingLastPathComponent().appendingPathComponent(".\(dest.lastPathComponent).\(UUID().uuidString).gz")
+        let outTmp = dest.deletingLastPathComponent().appendingPathComponent(".\(dest.lastPathComponent).\(UUID().uuidString).tmp")
+        defer {
+            try? FileManager.default.removeItem(at: gzTmp)
+            try? FileManager.default.removeItem(at: outTmp)
+        }
+
+        FileManager.default.createFile(atPath: gzTmp.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: gzTmp)
+        var received: Int64 = 0
+        var chunk = Data()
+        chunk.reserveCapacity(65_536)
+        var lastEmit: Double = 0
+        for try await byte in bytes {
+            chunk.append(byte)
+            received += 1
+            if chunk.count >= 65_536 {
+                try handle.write(contentsOf: chunk)
+                chunk.removeAll(keepingCapacity: true)
+                let frac = min(1.0, Double(received) / Double(total))
+                if frac - lastEmit >= 0.03 {
+                    lastEmit = frac
+                    onProgress(frac)
+                }
+            }
+        }
+        if !chunk.isEmpty {
+            try handle.write(contentsOf: chunk)
+        }
+        try handle.close()
+        onProgress(1.0)
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/gunzip")
+        proc.arguments = ["-c", gzTmp.path]
+        FileManager.default.createFile(atPath: outTmp.path, contents: nil)
+        let outHandle = try FileHandle(forWritingTo: outTmp)
+        proc.standardOutput = outHandle
+        proc.standardError = FileHandle.nullDevice
+        try proc.run()
+        proc.waitUntilExit()
+        try outHandle.close()
+        guard proc.terminationStatus == 0 else {
+            throw NSError(domain: "YappTinyASR", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to decompress model"])
+        }
+        if FileManager.default.fileExists(atPath: dest.path) {
+            try? FileManager.default.removeItem(at: dest)
+        }
+        try FileManager.default.moveItem(at: outTmp, to: dest)
     }
 
     // MARK: - Right Command Tap Detection (keyCode 54)
@@ -622,6 +865,7 @@ final class DictationManager: ObservableObject {
         }
         if event.keyCode == 53, case .recording = state {
             cancelRecording()
+            syncEngines()
         }
     }
 
@@ -674,12 +918,56 @@ final class DictationManager: ObservableObject {
     func startRecording() {
         dismissTask?.cancel()
 
-        guard isReady else {
-            showTransientState(.error("Add Gemini API key or local Whisper model"))
-            return
+        switch provider {
+        case .tinyasr:
+            if !isModelDownloaded {
+                downloadSelectedModel()
+                showTransientState(.error("Downloading TinyASR (\(selectedLanguage.name))…"), durationNs: 2_000_000_000)
+                return
+            }
+            if !modelLoaded {
+                Task { [weak self] in
+                    guard let self else { return }
+                    if await self.preloadModelIfPresent() {
+                        self.requestMicAndStart()
+                    } else {
+                        self.showTransientState(.error("TinyASR model load failed"))
+                    }
+                }
+                return
+            }
+        case .gemini:
+            if usesTinyASRDirectly {
+                guard isModelDownloaded else {
+                    showTransientState(.error("Add a Gemini API key in Settings"))
+                    return
+                }
+                if !modelLoaded {
+                    Task { [weak self] in
+                        guard let self else { return }
+                        if await self.preloadModelIfPresent() {
+                            self.requestMicAndStart()
+                        } else {
+                            self.showTransientState(.error("TinyASR model load failed"))
+                        }
+                    }
+                    return
+                }
+            } else {
+                syncEngines()
+            }
+        case .whisper:
+            guard whisper.isInstalled else {
+                showTransientState(.error("Whisper is not installed"))
+                return
+            }
+            syncEngines()
         }
-        syncLocalServerLifecycle()
 
+        requestMicAndStart()
+    }
+
+    private func requestMicAndStart() {
         let authStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         switch authStatus {
         case .notDetermined:
@@ -703,17 +991,50 @@ final class DictationManager: ObservableObject {
         }
     }
 
+    private func abortCapture(_ message: String) {
+        runtime.cancelSession()
+        geminiTranscriber?.cancel()
+        geminiTranscriber = nil
+        cleanupAudio(removeFile: true)
+        showTransientState(.error(message))
+    }
+
+    private func showLiveText(_ text: String) {
+        guard case .recording = state else { return }
+        let cleaned = TranscriptPostProcessor.process(
+            text,
+            devVocabulary: devVocabulary,
+            customVocabulary: customVocabulary,
+            customReplacements: customReplacements
+        )
+        if !cleaned.isEmpty && cleaned != liveTranscript {
+            liveTranscript = cleaned
+        }
+    }
+
     private func beginAudioCapture() {
+        guard !isBusy else { return }
         targetAppBeforeDictation = NSWorkspace.shared.frontmostApplication
+        chunkAccumulator.reset()
         livePCMBuffer.reset()
         liveTranscript = ""
         isSpeaking = false
+        let engineChoice: DictationProvider = usesTinyASRDirectly ? .tinyasr : provider
+        recordingProvider = engineChoice
+        recordingStartedAsBackup = (provider == .gemini && engineChoice != .gemini)
+        recordingLanguage = engineChoice == .tinyasr ? selectedLanguage.code : language
+
+        if engineChoice == .tinyasr,
+           let err = runtime.startSession(lang: recordingLanguage, contextPhrases: contextPhrasesString) {
+            abortCapture(err)
+            return
+        }
 
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0 && inputFormat.channelCount > 0 else {
-            showTransientState(.error("No audio input device"))
+            abortCapture("No audio input device")
             return
         }
 
@@ -723,84 +1044,68 @@ final class DictationManager: ObservableObject {
             channels: 1,
             interleaved: true
         ), let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-            showTransientState(.error("Audio converter init failed"))
+            abortCapture("Audio converter init failed")
             return
         }
 
-        let wavURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("yapp_dictation_\(UUID().uuidString).wav")
-
-        guard let outFile = try? AVAudioFile(
-            forWriting: wavURL,
-            settings: targetFormat.settings,
-            commonFormat: .pcmFormatInt16,
-            interleaved: true
-        ) else {
-            showTransientState(.error("Failed to create audio file"))
-            return
+        // Whisper reads the recording from disk, also as Gemini's backup; TinyASR only needs it for archiving.
+        var outFile: AVAudioFile?
+        if engineChoice != .tinyasr || (saveHistory && saveAudioClips) {
+            let wavURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("yapp_dictation_\(UUID().uuidString).wav")
+            outFile = try? AVAudioFile(
+                forWriting: wavURL,
+                settings: targetFormat.settings,
+                commonFormat: .pcmFormatInt16,
+                interleaved: true
+            )
+            if outFile != nil {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: wavURL.path)
+                recordingURL = wavURL
+            } else if engineChoice != .tinyasr {
+                abortCapture("Failed to create audio file")
+                return
+            }
         }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: wavURL.path)
 
-        self.audioEngine = engine
-        self.audioFile = outFile
-        self.recordingURL = wavURL
+        audioEngine = engine
+        audioFile = outFile
 
-        // Start Google Gemini Live streaming session if configured; keep local WAV recording active as automatic backup.
-        geminiTranscriber?.cancel()
-        geminiTranscriber = nil
-        usingBackupEngine = false
-
-        var activeGeminiSession: GeminiLiveTranscriber? = nil
         if canUseGemini {
-            let apiKey = GeminiAPIKeyStore.load()
-            if !apiKey.isEmpty {
-                let vocab = geminiCustomVocabularyList
-                let session = GeminiLiveTranscriber(
-                    apiKey: apiKey,
-                    language: language,
-                    mode: geminiMode,
-                    customVocabulary: vocab,
-                    onUpdate: { [weak self] rawText in
-                        Task { @MainActor [weak self] in
-                            guard let self, case .recording = self.state else { return }
-                            let cleaned = TranscriptPostProcessor.process(
-                                Self.cleanTranscript(rawText),
-                                devVocabulary: self.devVocabulary,
-                                customVocabulary: self.customVocabulary,
-                                customReplacements: self.customReplacements
-                            )
-                            if !cleaned.isEmpty && cleaned != self.liveTranscript {
-                                self.liveTranscript = cleaned
-                            }
-                        }
-                    },
-                    onFailure: { [weak self] _ in
-                        Task { @MainActor [weak self] in
-                            guard let self, case .recording = self.state else { return }
-                            self.geminiTranscriber = nil
-                            self.usingBackupEngine = true
-                            if self.isLocalWhisperReady {
-                                self.ensureServerRunning()
-                                self.startLiveStreamingLoop()
-                            }
+            geminiTranscriber = GeminiLiveTranscriber(
+                apiKey: GeminiAPIKeyStore.load(),
+                language: language,
+                mode: geminiMode,
+                customVocabulary: vocabulary(Self.defaultGeminiVocabTerms),
+                onUpdate: { [weak self] rawText in
+                    Task { @MainActor [weak self] in
+                        self?.showLiveText(WhisperTranscriber.cleanTranscript(rawText))
+                    }
+                },
+                onFailure: { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, case .recording = self.state else { return }
+                        self.geminiTranscriber = nil
+                        if self.whisper.isInstalled {
+                            self.whisper.ensureServerRunning(language: self.recordingLanguage, prompt: self.whisperPrompt)
+                            self.startWhisperPreviewLoop()
                         }
                     }
-                )
-                self.geminiTranscriber = session
-                activeGeminiSession = session
-            }
-        } else if provider == .gemini {
-            usingBackupEngine = true
+                }
+            )
         }
 
-        let pcmAccumulator = livePCMBuffer
-        let geminiTapRef = activeGeminiSession
+        let accumulator = chunkAccumulator
+        let pcmBuffer = livePCMBuffer
+        let gemini = geminiTranscriber
+        let asrRuntime = runtime
         let ratio = 16_000.0 / inputFormat.sampleRate
         var reusableOutBuf = AVAudioPCMBuffer(
             pcmFormat: targetFormat,
             frameCapacity: AVAudioFrameCount(max(512, Int(4096.0 * ratio) + 64))
         )
         var lastSpeakingEmit: CFAbsoluteTime = 0
+
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
             var rms: Float = 0
             if let ch = buffer.floatChannelData?[0] {
@@ -831,11 +1136,21 @@ final class DictationManager: ObservableObject {
                     return buffer
                 }
                 if outBuf.frameLength > 0 {
-                    try? outFile.write(from: outBuf)
-                    pcmAccumulator.append(int16Buffer: outBuf)
-                    if let geminiTapRef, let ptr = outBuf.int16ChannelData?[0] {
-                        let byteCount = Int(outBuf.frameLength) * MemoryLayout<Int16>.size
-                        geminiTapRef.appendPCM(bytes: ptr, count: byteCount, hasSpeech: rms > 0.012)
+                    try? outFile?.write(from: outBuf)
+                    if let ptr = outBuf.int16ChannelData?[0] {
+                        let frames = Int(outBuf.frameLength)
+                        if engineChoice == .tinyasr {
+                            if let readyChunk = accumulator.append(ptr, count: frames) {
+                                asrRuntime.pushAsync(readyChunk) { [weak self] rawText in
+                                    Task { @MainActor in
+                                        self?.showLiveText(Self.cleanTranscript(rawText))
+                                    }
+                                }
+                            }
+                        } else {
+                            pcmBuffer.append(int16Buffer: outBuf)
+                            gemini?.appendPCM(bytes: ptr, count: frames * MemoryLayout<Int16>.size, hasSpeech: rms > 0.012)
+                        }
                     }
                 }
             }
@@ -855,10 +1170,7 @@ final class DictationManager: ObservableObject {
             engine.prepare()
             try engine.start()
         } catch {
-            geminiTranscriber?.cancel()
-            geminiTranscriber = nil
-            cleanupAudio(removeFile: true)
-            showTransientState(.error("Mic start failed"))
+            abortCapture("Mic start failed")
             return
         }
 
@@ -879,16 +1191,16 @@ final class DictationManager: ObservableObject {
             }
         }
 
-        if activeGeminiSession == nil {
-            startLiveStreamingLoop()
+        if engineChoice != .tinyasr && geminiTranscriber == nil && whisper.isInstalled {
+            startWhisperPreviewLoop()
         }
     }
 
-    private func startLiveStreamingLoop() {
+    private func startWhisperPreviewLoop() {
         liveStreamTask?.cancel()
         let pcm = livePCMBuffer
-        let lang = language
-        let prompt = activePrompt
+        let lang = recordingLanguage
+        let prompt = whisperPrompt
 
         liveStreamTask = Task { [weak self] in
             var lastSampleBytes = 0
@@ -899,8 +1211,8 @@ final class DictationManager: ObservableObject {
                 guard let self else { return }
                 guard case .recording = self.state else { return }
 
-                let port = self.serverPort
-                let ready = self.serverReady
+                let port = self.whisper.serverPort
+                let ready = self.whisper.serverReady
                 var audioSeconds: Double = 0
                 if ready && port > 0 {
                     let (wav, totalBytes) = pcm.snapshotWAV(maxSeconds: 120)
@@ -908,22 +1220,14 @@ final class DictationManager: ObservableObject {
                     // Require at least ~0.55s of audio and ~0.35s of new audio since last pass
                     if totalBytes >= 17_600 && (totalBytes - lastSampleBytes) >= 11_200 {
                         lastSampleBytes = totalBytes
-                        if case .success(let raw) = await Self.transcribeViaServer(
+                        if case .success(let raw) = await WhisperTranscriber.transcribeViaServer(
                             port: port,
                             wavData: wav,
                             language: lang,
                             prompt: prompt
                         ) {
-                            let cleaned = TranscriptPostProcessor.process(
-                                Self.cleanTranscript(raw),
-                                devVocabulary: self.devVocabulary,
-                                customVocabulary: self.customVocabulary,
-                                customReplacements: self.customReplacements
-                            )
                             guard !Task.isCancelled else { return }
-                            if case .recording = self.state, !cleaned.isEmpty, cleaned != self.liveTranscript {
-                                self.liveTranscript = cleaned
-                            }
+                            self.showLiveText(WhisperTranscriber.cleanTranscript(raw))
                         }
                     }
                 }
@@ -944,9 +1248,10 @@ final class DictationManager: ObservableObject {
         liveStreamTask = nil
         geminiTranscriber?.cancel()
         geminiTranscriber = nil
-        usingBackupEngine = false
+        runtime.cancelSession()
         targetAppBeforeDictation = nil
         livePCMBuffer.reset()
+        chunkAccumulator.reset()
         liveTranscript = ""
         isSpeaking = false
         cleanupAudio(removeFile: true)
@@ -961,15 +1266,12 @@ final class DictationManager: ObservableObject {
         liveStreamTask = nil
         isSpeaking = false
 
-        let activeGemini = geminiTranscriber
+        let gemini = geminiTranscriber
         geminiTranscriber = nil
-
-        guard let wavURL = recordingURL else {
-            activeGemini?.cancel()
-            cancelRecording()
-            return
-        }
+        let wavURL = recordingURL
         cleanupAudio(removeFile: false)
+        let trailing = chunkAccumulator.drain()
+        let recordedPCM = livePCMBuffer.data
         livePCMBuffer.reset()
 
         if soundEffects {
@@ -977,144 +1279,161 @@ final class DictationManager: ObservableObject {
         }
 
         state = .transcribing
-        let bin = whisperBinaryPath
-        let model = modelPath
-        let lang = language
-        let prompt = activePrompt
+        let engineChoice = recordingProvider
+        let startedAsBackup = recordingStartedAsBackup
+        recordingStartedAsBackup = false
+        let lang = recordingLanguage
+        let tinyLang = TinyASRLanguage.resolve(lang)
+        let tinyModelPath = modelsDirectory.appendingPathComponent("\(tinyLang.pack).tzf").path
+        let vadPath = vadModelURL.path
+        let contextPhrases = contextPhrasesString
+        let whisperInstalled = whisper.isInstalled
+        let whisperPort = whisper.serverReady ? whisper.serverPort : nil
+        let whisperBinary = whisper.cliBinaryPath
+        let whisperModel = whisper.modelPath
+        let prompt = whisperPrompt
+        let geminiModeName = geminiMode.rawValue
         let shouldAutoPaste = autoPaste
         let targetApp = targetAppBeforeDictation
         targetAppBeforeDictation = nil
-        let useServer = serverReady && serverPort > 0
-        let port = serverPort
-        let localReady = isLocalWhisperReady
         let startedAt = recordingStartTime
         let stoppedAt = CFAbsoluteTimeGetCurrent()
         let durationMs = max(0, Int((stoppedAt - startedAt) * 1000.0))
-        let requestedProvider = provider
-        let activeGeminiMode = geminiMode
         let shouldSaveHistory = saveHistory
         let shouldArchiveAudio = saveHistory && saveAudioClips
         let targetAppName = targetApp?.localizedName ?? ""
         let store = historyStore
+        let asrRuntime = runtime
 
         Task.detached(priority: .userInitiated) { [weak self] in
-            var result: Result<String, NSError>? = nil
-            var engineUsed = ""
+            var text: String?
+            var failure = engineChoice == .gemini
+                ? "Gemini unavailable and no offline engine installed"
+                : "Whisper is not installed"
+            var engineUsed = "tinyasr-\(tinyLang.pack)"
             var modeUsed = "local"
-            var usedBackup = (requestedProvider == .gemini && activeGemini == nil)
 
-            // 1. Primary: Google Gemini Live (`gemini-transcribe-live-1`)
-            if let activeGemini {
-                if let geminiText = await activeGemini.finish(timeoutSeconds: 2.5),
-                   !geminiText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    result = .success(geminiText)
+            switch engineChoice {
+            case .tinyasr:
+                text = await asrRuntime.finish(trailingSamples: trailing)
+            case .gemini:
+                if let reply = await gemini?.finish(timeoutSeconds: 2.5),
+                   !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    text = WhisperTranscriber.cleanTranscript(reply)
                     engineUsed = GeminiLiveTranscriber.modelID
-                    modeUsed = activeGeminiMode.rawValue
-                    usedBackup = false
-                } else {
-                    usedBackup = true
+                    modeUsed = geminiModeName
+                }
+            case .whisper:
+                break
+            }
+            let usedBackup = startedAsBackup || (engineChoice == .gemini && text == nil)
+
+            if text == nil, whisperInstalled, let wavURL {
+                let (result, engine) = await WhisperTranscriber.transcribe(
+                    wavURL: wavURL,
+                    port: whisperPort,
+                    binary: whisperBinary,
+                    model: whisperModel,
+                    language: lang,
+                    prompt: prompt
+                )
+                switch result {
+                case .success(let reply):
+                    text = WhisperTranscriber.cleanTranscript(reply)
+                    engineUsed = engine
+                case .failure(let err):
+                    failure = err.localizedDescription
                 }
             }
 
-            // 2. Automatic backup: Local Whisper (`whisper-server` or `whisper-cli`) on the locally recorded WAV
-            if result == nil {
-                if localReady {
-                    let wavData = try? Data(contentsOf: wavURL)
-                    if useServer, let wavData, !wavData.isEmpty {
-                        let serverRes = await Self.transcribeViaServer(
-                            port: port,
-                            wavData: wavData,
-                            language: lang,
-                            prompt: prompt
-                        )
-                        if case .success = serverRes {
-                            result = serverRes
-                            engineUsed = "whisper-server"
-                        } else {
-                            result = Self.runWhisperCLI(binary: bin, model: model, wavURL: wavURL, language: lang, prompt: prompt)
-                            engineUsed = "whisper-cli"
-                        }
-                    } else {
-                        result = Self.runWhisperCLI(binary: bin, model: model, wavURL: wavURL, language: lang, prompt: prompt)
-                        engineUsed = "whisper-cli"
+            if text == nil, usedBackup,
+               FileManager.default.fileExists(atPath: tinyModelPath),
+               FileManager.default.fileExists(atPath: vadPath) {
+                let loaded = await asrRuntime.load(pack: tinyLang.pack, asrPath: tinyModelPath, vadPath: vadPath)
+                if case .failure(let err) = loaded {
+                    failure = err.localizedDescription
+                } else if let err = asrRuntime.startSession(lang: tinyLang.code, contextPhrases: contextPhrases) {
+                    failure = err
+                } else {
+                    let samples = recordedPCM.withUnsafeBytes { raw in
+                        raw.bindMemory(to: Int16.self).map { Float($0) / 32_768 }
                     }
-                    modeUsed = "local"
-                } else {
-                    result = .failure(NSError(domain: "YappDictation", code: 20, userInfo: [
-                        NSLocalizedDescriptionKey: "Gemini unavailable & no local Whisper backup"
-                    ]))
+                    text = await asrRuntime.finish(trailingSamples: samples)
                 }
             }
 
+            let rawText = text ?? ""
+            let failureMessage = text == nil ? failure : nil
+            let engineName = engineUsed
+            let modeName = modeUsed
             let latencyMs = max(0, Int((CFAbsoluteTimeGetCurrent() - stoppedAt) * 1000.0))
+
             let archivedAudioPath: String?
-            if shouldArchiveAudio, case .success(let raw) = result, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                archivedAudioPath = DictationHistoryStore.archiveAudioClip(from: wavURL)
+            if let wavURL {
+                if shouldArchiveAudio && !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    archivedAudioPath = DictationHistoryStore.archiveAudioClip(from: wavURL)
+                } else {
+                    archivedAudioPath = nil
+                    try? FileManager.default.removeItem(at: wavURL)
+                }
             } else {
                 archivedAudioPath = nil
-                try? FileManager.default.removeItem(at: wavURL)
             }
-
-            let finalResult = result ?? .success("")
-            let capturedEngine = engineUsed
-            let capturedMode = modeUsed
-            let capturedUsedBackup = usedBackup
 
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.usingBackupEngine = false
-                switch finalResult {
-                case .success(let rawText):
-                    let rawClean = Self.cleanTranscript(rawText)
-                    let cleaned = TranscriptPostProcessor.process(
-                        rawClean,
-                        devVocabulary: self.devVocabulary,
-                        customVocabulary: self.customVocabulary,
-                        customReplacements: self.customReplacements
-                    )
-                    if cleaned.isEmpty {
-                        self.liveTranscript = ""
-                        self.showTransientState(.error("No speech detected"))
-                        return
-                    }
-                    if shouldSaveHistory {
-                        let entry = DictationInteractionRecord(
-                            createdAt: ISO8601DateFormatter().string(from: Date()),
-                            engine: capturedEngine,
-                            mode: capturedMode,
-                            language: lang,
-                            usedBackup: capturedUsedBackup,
-                            durationMs: durationMs,
-                            latencyMs: latencyMs,
-                            rawTranscript: rawClean,
-                            finalTranscript: cleaned,
-                            targetApp: targetAppName,
-                            audioPath: archivedAudioPath
-                        )
-                        store.record(entry) { [weak self] newCount in
-                            Task { @MainActor [weak self] in
-                                self?.historyCount = newCount
-                            }
-                        }
-                    }
-                    self.liveTranscript = cleaned
-                    self.clipboardMonitor.writeToPasteboard(cleaned, suppressRecord: false)
-                    if shouldAutoPaste {
-                        if let app = targetApp, !app.isActive,
-                           app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-                            app.activate()
-                        }
-                        if WindowManager.isAccessibilityTrusted {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                                ClipboardMonitor.sendCommandV()
-                            }
-                        }
-                    }
-                    let preview = cleaned.count > 40 ? String(cleaned.prefix(40)) + "…" : cleaned
-                    self.showTransientState(.copied(preview: preview))
-                case .failure(let err):
-                    self.showTransientState(.error(err.localizedDescription))
+                defer { self.syncEngines() }
+                if let failureMessage {
+                    self.showTransientState(.error(failureMessage))
+                    return
                 }
+                let rawClean = Self.cleanTranscript(rawText)
+                let cleaned = TranscriptPostProcessor.process(
+                    rawClean,
+                    devVocabulary: self.devVocabulary,
+                    customVocabulary: self.customVocabulary,
+                    customReplacements: self.customReplacements
+                )
+                if cleaned.isEmpty {
+                    self.liveTranscript = ""
+                    self.showTransientState(.error("No speech detected"))
+                    return
+                }
+                if shouldSaveHistory {
+                    let entry = DictationInteractionRecord(
+                        createdAt: ISO8601DateFormatter().string(from: Date()),
+                        engine: engineName,
+                        mode: modeName,
+                        language: lang,
+                        usedBackup: usedBackup,
+                        durationMs: durationMs,
+                        latencyMs: latencyMs,
+                        rawTranscript: rawClean,
+                        finalTranscript: cleaned,
+                        targetApp: targetAppName,
+                        audioPath: archivedAudioPath
+                    )
+                    store.record(entry) { [weak self] newCount in
+                        Task { @MainActor [weak self] in
+                            self?.historyCount = newCount
+                        }
+                    }
+                }
+                self.liveTranscript = cleaned
+                self.clipboardMonitor.writeToPasteboard(cleaned, suppressRecord: false)
+                if shouldAutoPaste {
+                    if let app = targetApp, !app.isActive,
+                       app.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                        app.activate()
+                    }
+                    if WindowManager.isAccessibilityTrusted {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                            ClipboardMonitor.sendCommandV()
+                        }
+                    }
+                }
+                let preview = cleaned.count > 40 ? String(cleaned.prefix(40)) + "…" : cleaned
+                self.showTransientState(.copied(preview: preview))
             }
         }
     }
@@ -1130,12 +1449,12 @@ final class DictationManager: ObservableObject {
         recordingURL = nil
     }
 
-    private func showTransientState(_ next: DictationState) {
+    private func showTransientState(_ next: DictationState, durationNs: UInt64 = 850_000_000) {
         state = next
         pillPanel?.showPill()
         dismissTask?.cancel()
         dismissTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 850_000_000)
+            try? await Task.sleep(nanoseconds: durationNs)
             guard !Task.isCancelled else { return }
             self?.state = .idle
             self?.liveTranscript = ""
@@ -1143,165 +1462,11 @@ final class DictationManager: ObservableObject {
         }
     }
 
-    // MARK: - Warm HTTP Server & CLI Fallback Inference
-
-    private nonisolated static func transcribeViaServer(
-        port: UInt16,
-        wavData: Data,
-        language: String,
-        prompt: String
-    ) async -> Result<String, NSError> {
-        guard let url = URL(string: "http://127.0.0.1:\(port)/inference") else {
-            return .failure(NSError(domain: "YappDictation", code: 10, userInfo: [NSLocalizedDescriptionKey: "Invalid server URL"]))
-        }
-
-        let boundary = "YappWhisper-\(UUID().uuidString)"
-        var body = Data()
-
-        func appendField(_ name: String, _ value: String) {
-            body.append("--\(boundary)\r\n".data(using: .utf8)!)
-            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
-            body.append("\(value)\r\n".data(using: .utf8)!)
-        }
-
-        appendField("response_format", "json")
-        appendField("temperature", "0.0")
-        appendField("temperature_inc", "0.2")
-        appendField("language", language)
-        if !prompt.isEmpty {
-            appendField("prompt", prompt)
-        }
-
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
-        body.append(wavData)
-        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 15
-        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        req.httpBody = body
-
-        do {
-            let (data, resp) = try await localSession.data(for: req)
-            guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                return .failure(NSError(domain: "YappDictation", code: 11, userInfo: [NSLocalizedDescriptionKey: "Whisper server error"]))
-            }
-            if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let text = obj["text"] as? String {
-                return .success(text)
-            }
-            if let plain = String(data: data, encoding: .utf8) {
-                return .success(plain)
-            }
-            return .failure(NSError(domain: "YappDictation", code: 12, userInfo: [NSLocalizedDescriptionKey: "Invalid response"]))
-        } catch {
-            return .failure(NSError(domain: "YappDictation", code: 13, userInfo: [NSLocalizedDescriptionKey: "Server unreachable"]))
-        }
-    }
-
-    private nonisolated static func runWhisperCLI(
-        binary: String,
-        model: String,
-        wavURL: URL,
-        language: String,
-        prompt: String
-    ) -> Result<String, NSError> {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: binary)
-        var args = [
-            "-m", model,
-            "-f", wavURL.path,
-            "-l", language,
-            "-nt",
-            "-np",
-            "-sns",
-            "-t", "6"
-        ]
-        if !prompt.isEmpty {
-            args.append(contentsOf: ["--prompt", prompt])
-        }
-        proc.arguments = args
-
-        let stdout = Pipe()
-        let stderr = Pipe()
-        proc.standardOutput = stdout
-        proc.standardError = stderr
-
-        do {
-            try proc.run()
-            proc.waitUntilExit()
-        } catch {
-            return .failure(NSError(domain: "YappDictation", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Failed to run whisper-cli"
-            ]))
-        }
-
-        let data = stdout.fileHandleForReading.readDataToEndOfFile()
-        let text = String(data: data, encoding: .utf8) ?? ""
-        if proc.terminationStatus != 0 && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return .failure(NSError(domain: "YappDictation", code: Int(proc.terminationStatus), userInfo: [
-                NSLocalizedDescriptionKey: "Whisper failed (\(proc.terminationStatus))"
-            ]))
-        }
-        return .success(text)
-    }
-
     private nonisolated static func cleanTranscript(_ raw: String) -> String {
-        let lines = raw
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { line in
-                !line.isEmpty
-                && line != "[BLANK_AUDIO]"
-                && line != "(blank audio)"
-                && !(line.hasPrefix("[") && line.hasSuffix("]"))
-            }
-        var joined = lines.joined(separator: " ")
-        while joined.contains("  ") {
-            joined = joined.replacingOccurrences(of: "  ", with: " ")
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while text.contains("  ") {
+            text = text.replacingOccurrences(of: "  ", with: " ")
         }
-        joined = joined.trimmingCharacters(in: .whitespacesAndNewlines)
-        return normalizeCapsHallucination(joined)
-    }
-
-    /// Guards against Whisper large-v3-turbo occasionally lapsing into ALL-CAPS on long segments.
-    /// Restores natural sentence case before `TranscriptPostProcessor` applies canonical dev casing.
-    private nonisolated static func normalizeCapsHallucination(_ text: String) -> String {
-        var letterCount = 0
-        var upperCount = 0
-        for ch in text {
-            if ch.isLetter {
-                letterCount += 1
-                if ch.isUppercase { upperCount += 1 }
-            }
-        }
-        guard letterCount >= 20, Double(upperCount) / Double(letterCount) > 0.85 else {
-            return text
-        }
-
-        let lower = text.lowercased()
-        var out = ""
-        out.reserveCapacity(lower.count)
-        var capitalizeNext = true
-        for ch in lower {
-            if capitalizeNext && ch.isLetter {
-                out.append(contentsOf: ch.uppercased())
-                capitalizeNext = false
-            } else {
-                out.append(ch)
-                if ch == "." || ch == "!" || ch == "?" {
-                    capitalizeNext = true
-                }
-            }
-        }
-        // Restore standalone pronoun "I" and contractions ("I'm", "I've", "I'll", "I'd")
-        if let rx = try? NSRegularExpression(pattern: #"\bi(?=(?:\s|$|[.,!?;:]|'(?:m|ve|ll|d)\b))"#, options: []) {
-            let range = NSRange(out.startIndex..., in: out)
-            out = rx.stringByReplacingMatches(in: out, options: [], range: range, withTemplate: "I")
-        }
-        return out
+        return text
     }
 }

@@ -1,6 +1,7 @@
 //! Yapp Core: ultra-fast Rust search, indexing, calculator, snippets, quicklinks & SQLite storage.
 #![allow(clippy::missing_safety_doc)]
 
+pub mod asr;
 pub mod calc;
 pub mod indexer;
 pub mod json;

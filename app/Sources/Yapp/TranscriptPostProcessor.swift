@@ -17,7 +17,7 @@ struct DictationReplacementRule: Identifiable, Codable, Equatable {
 /// 2. Built-in software-engineering phonetic ASR fixes (e.g. "cube control" -> "kubectl", "sequel lite" -> "SQLite")
 /// 3. Canonical developer casing (~200 curated SWE terms + user Custom Dictionary exact casing)
 ///
-/// Works alongside Whisper's 224-token `--prompt` limit so thousands of technical terms can be normalized accurately.
+/// Works alongside each engine's own vocabulary biasing so technical terms are normalized accurately.
 enum TranscriptPostProcessor {
     private struct CompiledRule: Sendable {
         let regex: NSRegularExpression
@@ -109,7 +109,7 @@ enum TranscriptPostProcessor {
 
     private static let customCache = CustomRuleCache()
 
-    /// Built-in phonetic & spacing fixes for common Whisper / macOS ASR mishearings in software engineering.
+    /// Built-in phonetic & spacing fixes for common ASR mishearings in software engineering.
     private static let builtInPhraseRules: [CompiledRule] = {
         let pairs: [(String, String)] = [
             // Web & JS/TS ecosystem
